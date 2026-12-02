@@ -1,0 +1,53 @@
+﻿import os
+import sys
+import subprocess
+
+RUTA_MUSICA = "/storage/emulated/0/Music/DescargasHiFi"
+
+def _ejecutar_modulo(modulo, *args):
+    try:
+        os.makedirs(RUTA_MUSICA, exist_ok=True)
+        comando = [sys.executable, "-m", modulo] + list(args)
+        resultado = subprocess.run(comando, capture_output=True, text=True, timeout=600)
+        if resultado.returncode == 0:
+            return "Completado:\n" + resultado.stdout[-2000:]
+        else:
+            return "Error:\n" + resultado.stderr[-2000:]
+    except Exception as e:
+        return f"Error crítico: {str(e)}"
+
+def probar_ffmpeg(ruta_ffmpeg):
+    """Prueba el binario FFmpeg y devuelve su versión."""
+    if not os.path.isfile(ruta_ffmpeg):
+        return "❌ Error: No se encontró libffmpeg.so en la ruta especificada."
+    try:
+        resultado = subprocess.run([ruta_ffmpeg, "-version"], capture_output=True, text=True, timeout=10)
+        if resultado.returncode == 0:
+            primera_linea = resultado.stdout.splitlines()[0]
+            return f"✅ ¡FFmpeg está operativo!\n\n{primera_linea}"
+        else:
+            return f"❌ Falló la ejecución de FFmpeg:\n{resultado.stderr}"
+    except Exception as e:
+        return f"❌ Error al ejecutar FFmpeg (¿Arquitectura incorrecta?):\n{str(e)}"
+
+def configurar_herramientas(ffmpeg_path):
+    _ejecutar_modulo("tidaler", "cfg", "path_binary_ffmpeg", ffmpeg_path)
+    _ejecutar_modulo("tidaler", "cfg", "extract_flac", "True")
+    _ejecutar_modulo("qcli", "config", "set", "ffmpeg_path", ffmpeg_path)
+    return "Herramientas configuradas con FFmpeg."
+
+def login_tidal(url_oops):
+    try:
+        proc = subprocess.run([sys.executable, "-m", "tidaler", "login"], input=url_oops + "\n", capture_output=True, text=True, timeout=60)
+        return proc.stdout + proc.stderr
+    except Exception as e:
+        return str(e)
+
+def login_qobuz(token):
+    return _ejecutar_modulo("qcli", "init", token)
+
+def descargar_tidal(url):
+    return _ejecutar_modulo("tidaler", "dl", "-q", "HI_RES_LOSSLESS", "-o", RUTA_MUSICA, url)
+
+def descargar_qobuz(url):
+    return _ejecutar_modulo("qcli", "download", "-q", "3", "-o", RUTA_MUSICA, url)

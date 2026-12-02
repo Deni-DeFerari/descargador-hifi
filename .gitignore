@@ -1,0 +1,17 @@
+# Compilados y archivos locales
+build/
+.gradle/
+.kotlin/
+.cxx/
+.idea/
+*.iml
+local.properties
+captures/
+salida/
+*.apk
+*.aab
+__pycache__/
+*.pyc
+.DS_Store
+# Tokens de TIDAL/Qobuz: viven en el teléfono, nunca en el repositorio
+*.token

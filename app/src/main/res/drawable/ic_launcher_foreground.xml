@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícono: flecha de descarga dorada sobre una onda de audio (zona segura 66 dp al centro) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#C9A86A"
+        android:pathData="M50.5,29 L57.5,29 L57.5,46 L65,46 L54,58 L43,46 L50.5,46 Z" />
+    <path android:fillColor="#7D6A45" android:pathData="M35.5,67.5 h5 v7 h-5 z" />
+    <path android:fillColor="#A88B57" android:pathData="M43.5,64 h5 v14 h-5 z" />
+    <path android:fillColor="#E6CD94" android:pathData="M51.5,61.5 h5 v19 h-5 z" />
+    <path android:fillColor="#A88B57" android:pathData="M59.5,64 h5 v14 h-5 z" />
+    <path android:fillColor="#7D6A45" android:pathData="M67.5,67.5 h5 v7 h-5 z" />
+</vector>
