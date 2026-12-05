@@ -53,6 +53,20 @@ El código actual ya trae casi todo esto, pero **no se ha probado** si las porta
 - `gradle.properties` fija `org.gradle.java.home=C:/CastHiFi/Herramientas/jdk-17.0.12`. Chaquopy necesita un Python 3.12 en el PC para instalar los paquetes.
 - `docs/historia/` tiene respaldos de código de versiones anteriores (v1, v2, el 27-11-2026 y el motor). Son solo de consulta.
 
+## Traspaso entre cuentas y sesiones (automático)
+Den trabaja con dos cuentas de Claude y se cambia de una a otra cuando una se queda sin uso. Para que ninguna pierda el hilo, `.claude/settings.json` llama solo a `tools/traspaso.py`:
+- **Al empezar una sesión:** hace `git pull` y te muestra `docs/EN-CURSO.md`, los cambios que quedaron sin commit y los últimos commits. **Retoma desde ahí** antes de tocar nada.
+- **Al terminar cada respuesta y al cerrar la sesión:** si hay cambios, hace un commit «en curso (automático)» y lo sube a GitHub.
+
+**Lo único que te toca hacer a ti es mantener `docs/EN-CURSO.md` al día al final de cada respuesta,** mientras haya trabajo a medias:
+- qué se está haciendo y para qué versión;
+- qué ya está hecho;
+- qué falta;
+- qué se probó y qué no;
+- qué le toca hacer a Den.
+
+Escríbelo para que otra cuenta, sin ver esta conversación, pueda seguir. Cuando cierres una versión con su commit «App X.Y.Z», deja ese archivo en «Nada en curso» y anota ahí los pendientes que siguen.
+
 ## Cómo trabajar con Den
 - Escribe en español neutro, con «tú» y sin voseo. Sé breve.
 - Pregúntale solo cuando tenga que hacer algo él en el teléfono o en los audífonos, o cuando una decisión no se pueda deshacer.

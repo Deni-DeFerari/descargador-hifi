@@ -15,3 +15,4 @@ __pycache__/
 .DS_Store
 # Tokens de TIDAL/Qobuz: viven en el teléfono, nunca en el repositorio
 *.token
+.claude/settings.local.json
