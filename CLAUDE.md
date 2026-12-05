@@ -1,5 +1,23 @@
 # Descargador HiFi: guía para Claude Code
 
+
+## GitHub es la carpeta de trabajo (dos computadores, dos cuentas)
+Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única fuente de verdad es este repositorio en GitHub** (`Deni-DeFerari/descargador-hifi`, privado).
+- Cada computador tiene su copia en `C:\Proyectos\descargador-hifi`, fuera de OneDrive. Trabaja siempre ahí.
+- **No trabajes** en `C:\CastHiFi`, en `…\OneDrive…\Escritorio\AI proyectos\…` ni sobre zips de código. Son el archivo de cómo se trabajaba antes de GitHub, hasta el 05-12-2026: no los modifiques ni traigas código desde ahí sin preguntarle a Den.
+- **Todo lo que el proyecto necesita va en el repositorio:** código, documentación, firma y herramientas. Nada puede depender de un archivo que exista en un solo computador. Las rutas propias de cada máquina, como el SDK, el JDK o adb, las detecta sola `tools/compilar.py`; nunca las escribas en el código ni en `gradle.properties`.
+- **Los hooks sincronizan solos:**
+  - al empezar la sesión hacen `git pull`;
+  - al terminar cada respuesta hacen commit y push, y los commits automáticos dicen en qué computador se hicieron (ver la sección del traspaso).
+  - Si el push falla, **avísale a Den**: el otro computador y la otra cuenta no verán el trabajo hasta que se suba.
+
+## Computador nuevo (una sola vez)
+1. Instala Git para Windows y Python 3. La identidad de git es `Deni-DeFerari` / `Deni-DeFerari@users.noreply.github.com`; si falta, `tools/traspaso.py` la configura en el repositorio.
+2. Clona el repositorio: `git clone https://github.com/Deni-DeFerari/descargador-hifi.git C:\Proyectos\descargador-hifi`. La primera vez pide iniciar sesión en GitHub.
+3. Instala el JDK 17 y el Android SDK con el NDK, y Python 3.12 (Chaquopy lo usa para instalar los paquetes al compilar). Puedes copiar la carpeta `C:\CastHiFi\Herramientas` del otro computador o instalar Android Studio: `tools/compilar.py` busca en `C:\CastHiFi\Herramientas`, en `ANDROID_HOME`/`JAVA_HOME` y en Android Studio.
+4. Empareja el teléfono con ese computador: Opciones de desarrollador › Depuración inalámbrica › Vincular con código, y después `adb pair <IP>:<puerto>` y `adb connect <IP>:<puerto>`.
+5. Abre Claude Code en `C:\Proyectos\descargador-hifi`.
+
 ## Qué es y cómo está hecho
 - **`app/src/main/python/motor.py`** es el motor. Corre dentro del proceso con Chaquopy, porque no hay un intérprete aparte.
   - Cada descarga es un «trabajo» en su propio hilo, que se guarda en `Music/DescargasHiFi/pendientes/<id>`.
@@ -48,9 +66,9 @@ El código actual ya trae casi todo esto, pero **no se ha probado** si las porta
 
 ## Compilar
 - **En el PC de Den:** `python tools/compilar.py`.
-  - Corre `assembleDebug`. La app no tiene llave de publicación: sale firmada con la llave de depuración del PC, como hasta ahora.
-  - Para instalar encima hay que compilar en el mismo PC. Si la firma cambia, adb rechaza la instalación, y **no hay que desinstalar**: avísale a Den.
-- `gradle.properties` fija `org.gradle.java.home=C:/CastHiFi/Herramientas/jdk-17.0.12`. Chaquopy necesita un Python 3.12 en el PC para instalar los paquetes.
+  - Corre `assembleDebug` y firma con `firma/debug.keystore`, la misma llave de la app ya instalada, así que funciona igual desde los dos computadores.
+  - Si alguna vez adb rechaza la instalación por la firma, **no desinstales**: avísale a Den.
+- Chaquopy necesita un Python 3.12 en el PC para instalar los paquetes.
 - `docs/historia/` tiene respaldos de código de versiones anteriores (v1, v2, el 27-11-2026 y el motor). Son solo de consulta.
 
 ## Traspaso entre cuentas y sesiones (automático)

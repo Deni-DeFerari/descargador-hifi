@@ -10,6 +10,9 @@ Nunca bloquea a Claude: ante cualquier problema (sin red, conflicto) avisa y sal
 import datetime, platform, subprocess, sys
 from pathlib import Path
 
+try: sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # la consola de Windows usa cp1252
+except Exception: pass
+
 REPO = Path(__file__).resolve().parents[1]
 EN_CURSO = REPO / "docs" / "EN-CURSO.md"
 
@@ -39,10 +42,13 @@ def inicio():
     print("Últimos commits:\n" + lg)
     if EN_CURSO.exists():
         print("\n### docs/EN-CURSO.md\n" + EN_CURSO.read_text(encoding="utf-8", errors="replace").strip())
-    print("\nAntes de tocar nada, retoma desde aquí. Mantén docs/EN-CURSO.md al día al final de cada respuesta.")
+    print(f"\nComputador: {platform.node()}. GitHub es la carpeta de trabajo: los commits automáticos dicen en qué computador se hicieron.")
+    print("Antes de tocar nada, retoma desde aquí. Mantén docs/EN-CURSO.md al día al final de cada respuesta.")
 
 def guardar():
     if ocupado(): return
+    if git("config", "user.email")[1] == "":   # computador nuevo sin identidad de git
+        git("config", "user.name", "Deni-DeFerari"); git("config", "user.email", "Deni-DeFerari@users.noreply.github.com")
     _, st = git("status", "--porcelain")
     if st:
         n = len(st.splitlines())

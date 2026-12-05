@@ -20,6 +20,15 @@ android {
         }
     }
 
+    // La misma llave en los dos computadores (la de depuración del PC donde nació la app, SHA-256 22:63:04:BB:…:67:87),
+    // para que la APK compilada en cualquiera se instale encima sin desinstalar
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("firma/debug.keystore")
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -26,7 +26,7 @@ FIRMA = []          # archivos de firma/ que se copian a la raíz de la copia de
 REPO = Path(__file__).resolve().parents[1]
 SALIDA = REPO / "salida"; SALIDA.mkdir(exist_ok=True)
 LOG = SALIDA / "compilar.log"; RES = SALIDA / "resumen.txt"
-HERR = Path(r"C:\CastHiFi\Herramientas")
+HERR = Path(os.environ.get("HERRAMIENTAS_ANDROID", r"C:\CastHiFi\Herramientas"))   # JDK + SDK; en otro computador, donde estén
 TRABAJO = Path(os.environ.get("LOCALAPPDATA", r"C:\Temp")) / CARPETA / "compilar"
 PROY = TRABAJO / "repo"
 log = open(LOG, "w", encoding="utf-8", errors="replace")
@@ -62,6 +62,7 @@ for f in FIRMA:
 env = dict(os.environ, ANDROID_HOME=str(SDK), ANDROID_SDK_ROOT=str(SDK))
 if not env.get("JAVA_HOME") or not Path(env["JAVA_HOME"], "bin", "java.exe").exists():
     jdk = next((Path(p).parents[1] for p in glob.glob(str(HERR / "**" / "bin" / "java.exe"), recursive=True)), None)
+    jdk = jdk or primero(r"C:\Program Files\Android\Android Studio\jbr", r"C:\Program Files\Android\Android Studio\jre")
     if jdk: env["JAVA_HOME"] = str(jdk)
     elif not shutil.which("java"): alto("no encuentro Java (JAVA_HOME ni C:\\CastHiFi\\Herramientas)")
 dice("2 SDK:", SDK, "· firma:", ", ".join(FIRMA) or "(debug)")
