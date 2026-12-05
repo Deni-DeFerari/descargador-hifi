@@ -11,7 +11,7 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 | | |
 |---|---|
 | Paquete | `cl.den.descargadorhifi` |
-| Versión | 1.0 (versionCode 1) |
+| Versión | 1.1 (versionCode 2) |
 | minSdk / targetSdk | 26 / 35 · solo arm64-v8a |
 
 ## Compilar

@@ -1,7 +1,8 @@
 # En curso
 
-Última actualización: 05-12-2026, al pasar el proyecto a GitHub. Versión: **1.0** (versionCode 1).
+Última actualización: 05-12-2026. Versión: **1.1** (versionCode 2), en GitHub, sin compilar ni instalar.
 
 ## Nada en curso. Pendientes
-- Probar en el teléfono los pedidos del 30 de noviembre y del 2 de diciembre: validar la calidad contra el origen, importar directo, avance en porcentaje, cancelar o reiniciar, vaciar e importar todo.
-- Revisar si las descargas de Qobuz ya traen portada.
+- Compilar la 1.1 en el PC (`python tools/compilar.py`) e instalarla encima.
+- Probar en el teléfono, con Wi-Fi, un álbum de Qobuz y uno de TIDAL: que cada canción llegue con portada (también en la Biblioteca y en Cast Hi-Fi) y que el resumen no diga «sin portada».
+- Probar los pedidos del 30 de noviembre y del 2 de diciembre: validar la calidad contra el origen, importar directo, avance en porcentaje, cancelar o desde cero, vaciar e importar todo.

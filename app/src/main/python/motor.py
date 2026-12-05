@@ -485,11 +485,12 @@ def _origen_qobuz(url):
             else:
                 pistas = [await cliente.fetch_track_metadata(mid)]
             entrega = await cliente.fetch_track_url(str(pistas[0]["id"]), 27) if pistas else {}
-            return usuario, pistas, entrega
+            imagen = (meta if tipo == "album" else (pistas[0].get("album") or {}) if pistas else {}).get("image") or {}
+            return usuario, pistas, entrega, imagen.get("large") or imagen.get("small") or ""
         finally:
             await cliente.close()
 
-    usuario, pistas, entrega = asyncio.run(_consultar())
+    usuario, pistas, entrega, portada = asyncio.run(_consultar())
     parametros = (usuario.get("credential") or {}).get("parameters") or {}
     return dict(
         total=len(pistas),
@@ -499,6 +500,7 @@ def _origen_qobuz(url):
         hires_cuenta=parametros.get("hires_streaming"),
         entrega=_formato(int(entrega.get("bit_depth") or 0), _hz(entrega.get("sampling_rate"))),
         restricciones=[r.get("code") for r in entrega.get("restrictions") or [] if r.get("code")],
+        portada=portada,
     )
 
 
@@ -726,8 +728,15 @@ def descargar(id_trabajo, url):
         _fase(id_trabajo, fase="Error")
         return _json(ok=False, mensaje=texto or "No se descargó ninguna canción.")
 
+    _fase(id_trabajo, fase="Revisando portadas")
+    incrustadas, sin_portada = _asegurar_portadas(carpeta, (origen or {}).get("portada") or "")
+
     _fase(id_trabajo, fase="Validando calidad")
     validacion = _validar(servicio, url, archivos, origen)
+    if incrustadas:
+        validacion["detalle"] = (validacion.get("detalle") or "") + f"\nPortada incrustada en {incrustadas} canción(es)."
+    if sin_portada:
+        validacion["resumen"] = (validacion.get("resumen") or "") + f" · {sin_portada} canción(es) sin portada"
     analizar = _carpeta_album(archivos, carpeta)
     ficha = dict(id=id_trabajo, servicio=servicio, url=url, analizar=analizar,
                  titulo=os.path.basename(analizar) if analizar != carpeta else f"{len(archivos)} canciones",
@@ -809,6 +818,146 @@ def vaciar(activos=""):
 # la música y sus letras .lrc (nunca el CUE). Las etiquetas no se tocan.
 
 _ES_VARIOS = re.compile(r"^(?:various(?: artists)?|varios(?: artistas)?|va)$", re.I)
+
+
+# ---------------------------------------------------------------- Portadas
+# 1.1 (pedido del 30 nov): las descargas de Qobuz llegaban sin portada. qobuz-cli solo incrusta la imagen si
+# alcanzó a bajar cover.jpg (y si falla, lo anota a nivel de depuración y sigue); además, al importar se movía
+# solo el audio y el cover.jpg se borraba con la carpeta pendiente. Ahora: después de descargar se revisa cada
+# canción, se incrusta la portada que falte (de la carpeta o bajándola del servicio) y al importar se lleva también
+# la imagen del álbum.
+
+NOMBRES_PORTADA = ("cover.jpg", "folder.jpg", "front.jpg", "cover.jpeg", "cover.png", "folder.png", "front.png")
+MAX_PORTADA = 16_000_000        # un bloque FLAC no puede pasar de 16 MB
+
+
+def _tiene_portada(ruta):
+    """True si el archivo ya trae una imagen incrustada (o si no se puede saber: entonces no se toca)."""
+    try:
+        from mutagen import File as MFile
+        f = MFile(ruta)
+        if f is None:
+            return True
+        if hasattr(f, "pictures"):                       # FLAC
+            return bool(f.pictures)
+        tags = f.tags or {}
+        if "covr" in tags:                                # MP4 / M4A
+            return True
+        return any(str(k).startswith("APIC") for k in tags.keys())   # MP3
+    except Exception:
+        return True
+
+
+def _imagen_de_carpeta(carpeta):
+    """La imagen del álbum en la carpeta de la canción o en la del álbum (si la canción está en «Disc N»)."""
+    for base in (carpeta, os.path.dirname(carpeta)):
+        if not os.path.isdir(base):
+            continue
+        nombres = {n.lower(): n for n in os.listdir(base)}
+        for n in NOMBRES_PORTADA:
+            if n in nombres and os.path.getsize(os.path.join(base, nombres[n])) > 0:
+                return os.path.join(base, nombres[n])
+        if not _DISCO.match(os.path.basename(carpeta)):
+            break
+    return None
+
+
+def _bajar_imagen(url):
+    try:
+        import requests
+        r = requests.get(url, timeout=30)
+        r.raise_for_status()
+        return r.content
+    except ImportError:
+        import urllib.request
+        with urllib.request.urlopen(url, timeout=30) as r:
+            return r.read()
+
+
+def _mime(datos):
+    return "image/png" if datos[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+
+
+def _incrustar(ruta, datos):
+    """Incrusta la portada (tipo «portada delantera»). Devuelve True si el formato lo permite."""
+    ext = os.path.splitext(ruta)[1].lower()
+    mime = _mime(datos)
+    if ext == ".flac":
+        from mutagen.flac import FLAC, Picture
+        a = FLAC(ruta)
+        p = Picture()
+        p.type, p.mime, p.data = 3, mime, datos
+        a.clear_pictures()
+        a.add_picture(p)
+        a.save()
+    elif ext in (".m4a", ".mp4"):
+        from mutagen.mp4 import MP4, MP4Cover
+        a = MP4(ruta)
+        a["covr"] = [MP4Cover(datos, MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG)]
+        a.save()
+    elif ext == ".mp3":
+        from mutagen.id3 import ID3, APIC, ID3NoHeaderError
+        try:
+            a = ID3(ruta)
+        except ID3NoHeaderError:
+            a = ID3()
+        a.delall("APIC")
+        a.add(APIC(encoding=3, mime=mime, type=3, desc="", data=datos))
+        a.save(ruta, v2_version=3)
+    else:
+        return False
+    return True
+
+
+def _asegurar_portadas(carpeta, url_portada=""):
+    """Revisa cada canción descargada y le incrusta la portada si no la trae. Si en la carpeta no hay imagen y
+    se conoce la del servicio, la baja (primero en resolución original; si pesa demasiado, la de 600 px) y la deja
+    como cover.jpg. Devuelve (incrustadas, sin_portada)."""
+    por_carpeta = collections.OrderedDict()
+    for a in sorted(_archivos_audio(carpeta)):
+        por_carpeta.setdefault(os.path.dirname(a), []).append(a)
+    incrustadas = faltan = 0
+    bajada = None
+    for d, archivos in por_carpeta.items():
+        sin = [a for a in archivos if not _tiene_portada(a)]
+        if not sin:
+            continue
+        img = _imagen_de_carpeta(d)
+        datos = None
+        if img is not None:
+            with open(img, "rb") as f:
+                datos = f.read()
+        elif url_portada:
+            if bajada is None:
+                bajada = b""
+                for u in ([url_portada.replace("_600.", "_org."), url_portada] if "_600." in url_portada else [url_portada]):
+                    try:
+                        b = _bajar_imagen(u)
+                    except Exception:
+                        continue
+                    if b and len(b) <= MAX_PORTADA:
+                        bajada = b
+                        break
+            datos = bajada or None
+            if datos:
+                album_dir = os.path.dirname(d) if _DISCO.match(os.path.basename(d)) else d
+                try:
+                    with open(os.path.join(album_dir, "cover.jpg" if _mime(datos) == "image/jpeg" else "cover.png"), "wb") as f:
+                        f.write(datos)
+                except OSError:
+                    pass
+        if not datos or len(datos) > MAX_PORTADA:
+            faltan += len(sin)
+            continue
+        for a in sin:
+            try:
+                if _incrustar(a, datos):
+                    incrustadas += 1
+                else:
+                    faltan += 1
+            except Exception:
+                faltan += 1
+    return incrustadas, faltan
 
 
 def _etiquetas(ruta):
@@ -923,6 +1072,15 @@ def _importar(carpeta, anio_original):
                 if origen == a:
                     movidos.append(destino)
                     n += 1
+        # 1.1: la imagen del álbum va con el audio (antes se borraba con la carpeta pendiente)
+        img = _imagen_de_carpeta(os.path.dirname(g[0][0]))
+        if img is not None and n:
+            destino = os.path.join(ruta_album, os.path.basename(img).lower())
+            if not os.path.exists(destino) and _imagen_de_carpeta(ruta_album) is None:
+                try:
+                    shutil.move(img, destino)
+                except OSError:
+                    pass
         carpetas.append(ruta_album)
         rel = os.path.relpath(ruta_album, RUTA_BIBLIOTECA)
         informe.append(f"✓ {rel}: {n} canción(es)" + (f", {existian} ya estaban y se conservaron" if existian else "") + nota)
