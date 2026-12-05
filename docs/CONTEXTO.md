@@ -14,3 +14,6 @@ Respaldos de código anteriores: `docs/historia/` (solo consulta).
 ## Pendientes
 - Probar la 1.1 en el teléfono: un álbum de Qobuz y uno de TIDAL con Wi-Fi; revisar que cada canción tenga portada en la Biblioteca y en Cast Hi-Fi.
 - No hay pruebas automáticas de la app (Kotlin). La única prueba es `tools/prueba_portadas.py`, para `motor.py`.
+
+## Decisiones de Den
+- 05-12-2026: la portada que falta se incrusta en **resolución original** (la de Qobuz `_org`, hasta 16 MB), no la de 600 px. Se descartó reducirla.
