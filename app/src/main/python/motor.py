@@ -7,6 +7,7 @@ guarda en DescargasHiFi/pendientes/<id> y, cuando Den lo decide tras analizarlo
 en el Separador de Pistas, se importa a la Biblioteca y su carpeta se borra.
 """
 import collections
+import contextlib
 import io
 import json
 import os
@@ -235,6 +236,39 @@ def configurar_herramientas(ffmpeg_path):
 _tidal_pendiente = None  # sesión TIDAL entre el paso 1 (enlace) y el 2 (URL "Oops")
 
 
+def _cargar_sesion_tidal(tidal):
+    """1.2: carga el token guardado de TIDAL. Devuelve (ok, motivo).
+
+    Reemplaza a Tidal.login_token() de tidaler por dos fallas que dejaban a la app "sin sesión":
+    - Tidal es un singleton: decide UNA sola vez por proceso si hay token (token_from_storage). Si la
+      primera vez no lo había, un login posterior nunca se veía hasta cerrar la app. Aquí se relee el
+      archivo cada vez.
+    - Si validar el token fallaba por la red (un corte de Wi-Fi), tidaler BORRABA el token. Aquí un
+      error de red no toca nada: solo se informa.
+    """
+    tidal.is_pkce = True
+    if not tidal.read(tidal.file_path) or not getattr(tidal.data, "access_token", None):
+        tidal.token_from_storage = False
+        return False, "No hay sesión guardada de TIDAL. Haz login en Ajustes."
+    tidal.token_from_storage = True
+    d = tidal.data
+    try:
+        ok = tidal.session.load_oauth_session(d.token_type, d.access_token, d.refresh_token, d.expiry_time, is_pkce=True)
+    except Exception as e:
+        codigo = getattr(getattr(e, "response", None), "status_code", None)
+        if codigo in (400, 401, 403):
+            return False, f"TIDAL rechazó la sesión guardada ({codigo}: expiró o se cerró). Vuelve a hacer login en Ajustes."
+        return False, (f"No se pudo conectar con TIDAL ({type(e).__name__}). Revisa la conexión: "
+                       "la sesión guardada se conserva.")
+    if not ok:
+        return False, "TIDAL rechazó la sesión guardada (expiró o se cerró). Vuelve a hacer login en Ajustes."
+    # Si tidalapi renovó el token al validarlo, se guarda el nuevo
+    if tidal.session.access_token and tidal.session.access_token != d.access_token:
+        with contextlib.suppress(Exception):
+            tidal.token_persist()
+    return True, ""
+
+
 def login_tidal(url_oops=""):
     """Login PKCE en dos pasos.
 
@@ -249,7 +283,7 @@ def login_tidal(url_oops=""):
 
         if "code=" not in url_oops:
             tidal = Tidal(Settings())
-            if tidal.login_token():
+            if _cargar_sesion_tidal(tidal)[0]:
                 _tidal_pendiente = None
                 return "Ya tienes una sesión válida en TIDAL."
             _tidal_pendiente = tidal
@@ -276,9 +310,11 @@ def login_tidal(url_oops=""):
 
 
 def _tidal_conectado():
+    """(ok, motivo) de la sesión de TIDAL guardada."""
     from tidaler.config import Settings, Tidal
-    ok, _ = _capturar(lambda: Tidal(Settings()).login_token())
-    return ok
+    r = {}
+    _capturar(lambda: r.setdefault("r", _cargar_sesion_tidal(Tidal(Settings()))))
+    return r.get("r", (False, "No se pudo revisar la sesión de TIDAL."))
 
 
 _QOBUZ_LISTO = False
@@ -508,8 +544,9 @@ def _sesion_tidal():
     from tidaler.config import Settings, Tidal
     import tidalapi
     tidal = Tidal(Settings())
-    if not tidal.login_token():
-        raise RuntimeError("La sesión de TIDAL expiró. Vuelve a hacer login en Ajustes.")
+    ok, motivo = _cargar_sesion_tidal(tidal)
+    if not ok:
+        raise RuntimeError(motivo)
     # Siempre la máxima (MAX: hasta 24/192), sin depender del archivo de ajustes de tidaler
     tidal.session.audio_quality = tidalapi.Quality.hi_res_lossless
     tidal.settings.data.quality_audio = tidalapi.Quality.hi_res_lossless
@@ -703,9 +740,11 @@ def descargar(id_trabajo, url):
     abortar = threading.Event()
     _fase(id_trabajo, fase="Consultando el origen", total=0, cancelado=False, abortar=abortar)
 
-    if servicio == "tidal" and not _tidal_conectado():
-        shutil.rmtree(carpeta, ignore_errors=True)
-        return _json(ok=False, mensaje="No hay sesión en TIDAL. Haz login en Ajustes.")
+    if servicio == "tidal":
+        conectado, motivo = _tidal_conectado()
+        if not conectado:
+            shutil.rmtree(carpeta, ignore_errors=True)
+            return _json(ok=False, mensaje=motivo)
 
     # Total de pistas para la barra (y, en Qobuz, la calidad de origen para validar después)
     origen = _origen(servicio, url, con_calidad=False)

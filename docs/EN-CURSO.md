@@ -1,7 +1,9 @@
 # En curso
 
-Última actualización: 05-12-2026. Versión: **1.1** (versionCode 2), compilada en el PC Denchino e instalada encima en el teléfono el 05-12-2026 (misma firma: firma/debug.keystore).
+Última actualización: 08-12-2026. Versión: **1.2** (versionCode 3), en GitHub con la etiqueta v1.2. **Falta compilarla e instalarla** en el teléfono (Den tiene la 1.1).
 
 ## Nada en curso. Pendientes
-- Probar en el teléfono, con Wi-Fi, un álbum de Qobuz y uno de TIDAL: que cada canción llegue con portada (también en la Biblioteca y en Cast Hi-Fi) y que el resumen no diga «sin portada».
-- Probar los pedidos del 30 de noviembre y del 2 de diciembre: validar la calidad contra el origen, importar directo, avance en porcentaje, cancelar o desde cero, vaciar e importar todo.
+- Den: `git pull` y `python tools/compilar.py` en `C:\Proyectos\descargador-hifi`, e instalar encima.
+- Probar TIDAL en el teléfono: login en Ajustes y descargar un álbum sin cerrar la app. Debería conectar al tiro. Si falla, el mensaje dice ahora la causa real (sin token, token rechazado o sin red).
+- Las portadas de Qobuz y TIDAL ya llegan bien (Den lo confirmó el 08-12-2026).
+- Pendiente del 2 de diciembre: probar validar la calidad contra el origen, importar directo, el avance en porcentaje, cancelar o desde cero, vaciar e importar todo.
