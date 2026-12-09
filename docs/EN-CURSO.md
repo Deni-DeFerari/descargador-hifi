@@ -1,6 +1,6 @@
 # En curso
 
-Última actualización: 08-12-2026. Versión: **1.2** (versionCode 3), en GitHub con la etiqueta v1.2. **Falta compilarla e instalarla** en el teléfono (Den tiene la 1.1).
+Última actualización: 08-12-2026. Versión: **1.2** (versionCode 3), en GitHub (commit 07ec08c). La etiqueta v1.2 no se pudo subir desde la sesión web: créala en el PC con `git tag v1.2 07ec08c` y `git push origin v1.2`. **Falta compilarla e instalarla** en el teléfono (Den tiene la 1.1).
 
 ## Nada en curso. Pendientes
 - Den: `git pull` y `python tools/compilar.py` en `C:\Proyectos\descargador-hifi`, e instalar encima.
