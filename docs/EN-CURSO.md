@@ -5,4 +5,4 @@
 ## Nada en curso. Pendientes
 - TIDAL probado en el teléfono con la 1.2 (08-12-2026): encontró la sesión guardada y descargó bien. La causa en la 1.1 era el singleton de tidaler, no un token borrado.
 - Las portadas de Qobuz y TIDAL ya llegan bien (Den lo confirmó el 08-12-2026).
-- Pendiente del 2 de diciembre: probar validar la calidad contra el origen, importar directo, el avance en porcentaje, cancelar o desde cero, vaciar e importar todo.
+- Lo pedido el 2 de diciembre quedó probado en el teléfono con la 1.2 (08-12-2026): validación de calidad, importar directo a la Biblioteca, barra de avance con porcentaje, cancelar, desde cero, vaciar e importar todo. Sin pendientes abiertos.
