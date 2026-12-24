@@ -14,5 +14,5 @@ Primera versión en el repositorio. Reúne lo que pidió Den el 30 nov y el 2 di
 ## Probado
 - En el teléfono de Den, durante el desarrollo (sin registro escrito).
 
-## No probado
-- Que las descargas de Qobuz traigan portada (ver 1.1).
+## Problema conocido
+- Las descargas de Qobuz no traían portada. Se corrigió en la 1.1.

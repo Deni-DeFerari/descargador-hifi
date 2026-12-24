@@ -25,7 +25,9 @@ Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única
     - `descargar`, `progreso`, `cancelar`;
     - `validar` (compara con el origen en TIDAL o Qobuz);
     - `importar`, `listar_pendientes`, `descartar`, `vaciar`;
-    - `login_tidal` (PKCE: el usuario pega la URL de la página «Oops»), `login_qobuz` (token).
+    - `login_tidal` (PKCE: el usuario pega la URL de la página «Oops»), `login_qobuz` (token);
+    - `_cargar_sesion_tidal` (1.2): relee el token cada vez y no lo borra si falla la red. No vuelvas a `Tidal.login_token()` de `tidaler`: es lo que fallaba;
+    - `_asegurar_portadas` (1.1): incrusta la portada que falte, antes de validar.
 - **`Cola.kt`** es la cola de trabajos: hasta 5 descargas a la vez, más un hilo en serie para configurar, importar y validar.
   - `importarDirecto`: importa a la Biblioteca apenas valida. Si está apagado, abre la descarga en el Separador de Pistas.
   - `importarTodo()` importa todo menos lo que llegó con menos calidad que el origen.
@@ -53,7 +55,7 @@ Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única
   - vaciar todo e importar todo junto;
   - una interfaz ordenada y con ícono.
 
-El código actual ya trae casi todo esto, pero **no se ha probado** si las portadas de Qobuz llegan bien.
+Todo esto está hecho y probado en el teléfono con la 1.2 (08-12-2026), incluidas las portadas de Qobuz.
 
 ## Reglas
 - **Nunca subas tokens** de TIDAL o Qobuz al repositorio. Viven en el teléfono, en `~/.config` de la app.
@@ -61,7 +63,10 @@ El código actual ya trae casi todo esto, pero **no se ha probado** si las porta
 - **Cada versión nueva:**
   - sube `versionCode` y `versionName` en `app/build.gradle.kts`;
   - escribe `docs/notas/NOTAS-X.Y.md`;
-  - haz un commit «Descargador HiFi X.Y» con la etiqueta `vX.Y`.
+  - actualiza la versión en `README.md` y agrega la fila en `docs/CONTEXTO.md`;
+  - haz un commit «Descargador HiFi X.Y» con la etiqueta `vX.Y`;
+  - crea el release `vX.Y` en GitHub, con las notas de la versión y la APK de `salida/`;
+  - cuando Den la pruebe en el teléfono, pasa lo probado de «No probado» a «Probado» en las notas y en el release.
 - **No descargues álbumes de prueba con datos móviles.**
 
 ## Compilar

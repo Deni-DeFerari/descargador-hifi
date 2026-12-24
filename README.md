@@ -1,18 +1,54 @@
 # Descargador HiFi
 
-App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Python 3.12) para descargar álbumes de **TIDAL** y **Qobuz** en su calidad original.
-
-- Descarga con `tidaler` y `qobuz-cli` dentro de la app, con un FFmpeg propio compilado con el NDK (`herramientas/compilar_ffmpeg_android.py`).
-- Tiene una cola de hasta 5 descargas simultáneas, que sigue aunque se cierre la app. Muestra el avance en porcentaje y permite cancelar, reiniciar o vaciar.
-- Pega sola la URL del portapapeles y la limpia.
-- Valida que lo descargado tenga **la misma calidad que el origen** en TIDAL o Qobuz.
-- Después importa a la biblioteca, en `Download/Musica/Biblioteca`, o abre la descarga en [Separador de Pistas](https://github.com/Deni-DeFerari/separador-pistas) para decidir allí. También se puede importar todo junto.
+App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Python 3.12) para descargar álbumes de **TIDAL** y **Qobuz** en su calidad original y dejarlos ordenados en la Biblioteca.
 
 | | |
 |---|---|
+| Versión actual | **1.2** (versionCode 3), del 8 de diciembre de 2026 |
 | Paquete | `cl.den.descargadorhifi` |
-| Versión | 1.1 (versionCode 2) |
-| minSdk / targetSdk | 26 / 35 · solo arm64-v8a |
+| Android | 8.0 o superior (minSdk 26, targetSdk 35), solo arm64-v8a |
+| APK | [Releases](https://github.com/Deni-DeFerari/descargador-hifi/releases) |
+
+## Qué hace
+- **Recibe enlaces de tres formas:** compartiendo desde TIDAL o Qobuz, pegando solo el portapapeles al abrir la app, o a mano. Acepta varios enlaces a la vez y les quita lo que sobra.
+- **Descarga hasta 5 álbumes a la vez,** aunque se cierre la app. Muestra pistas, porcentaje y MB, y permite cancelar o empezar desde cero.
+- **Pide siempre la calidad máxima** (hasta 24 bits/192 kHz) y compara cada pista con la que ofrece el servicio. Avisa si llegó con menos calidad o si faltan pistas.
+- **Revisa las portadas:** incrusta la que falte, en resolución original (hasta 16 MB), y lleva la imagen del álbum a la Biblioteca.
+- **Importa a la Biblioteca** (`Artista / Año - Álbum`) sin cambiar las etiquetas ni pisar lo que ya existe, y borra la carpeta de la descarga.
+- **Permite actuar sobre todo junto:** importar todo, validar y vaciar. Vaciar no toca la Biblioteca.
+
+Lo que llega con menos calidad que el origen, o incompleto, no se importa solo: queda en «Para revisar».
+
+## Primer uso
+1. Instala la APK y acepta el permiso de acceso a todos los archivos.
+2. En **Ajustes › Cuentas**, inicia sesión:
+   - **TIDAL:** pulsa «Login TIDAL» con el campo vacío y abre el enlace. Al terminar llegas a una página «Oops»: copia su URL completa, pégala en el campo y pulsa «Login TIDAL» otra vez.
+   - **Qobuz:** pega tu token y pulsa «Login Qobuz».
+3. Comparte un álbum desde TIDAL o Qobuz, o copia su enlace y abre la app.
+
+**Para actualizar, instala siempre encima.** Si desinstalas la app o borras sus datos, se pierden los inicios de sesión.
+
+### Importar directo o revisar antes
+En Ajustes, «Importar directo a la Biblioteca» viene activado. Si lo apagas, cada descarga se abre en Analizar de [Separador de Pistas](https://github.com/Deni-DeFerari/separador-pistas) (4.8 o superior) y tú decides.
+
+## Dónde queda la música
+| | |
+|---|---|
+| Descargas sin importar | `Music/DescargasHiFi/pendientes` |
+| Biblioteca | `Download/Musica/Biblioteca` |
 
 ## Compilar
-`python tools/compilar.py` en el PC con Windows: corre `assembleDebug` con el JDK 17 de `C:\CastHiFi\Herramientas`. Más detalle en [`CLAUDE.md`](CLAUDE.md).
+En el PC con Windows, desde la carpeta del repositorio:
+
+```
+python tools/compilar.py             compila e instala encima con adb
+python tools/compilar.py --sin-adb   solo compila
+```
+
+La APK queda en `salida/`. Necesita JDK 17, Android SDK y Python 3.12; el detalle está en [`CLAUDE.md`](CLAUDE.md).
+
+## Documentación
+- [`docs/CONTEXTO.md`](docs/CONTEXTO.md): historia de versiones, límites conocidos y decisiones.
+- [`docs/notas/`](docs/notas): notas de cada versión.
+- [`docs/EN-CURSO.md`](docs/EN-CURSO.md): en qué está el proyecto ahora.
+- [`CLAUDE.md`](CLAUDE.md): guía técnica y reglas de trabajo.

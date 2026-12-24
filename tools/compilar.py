@@ -8,7 +8,7 @@ Uso (en Windows, desde la carpeta del repositorio):
 - Compila en una copia fuera de OneDrive y sin espacios (%LOCALAPPDATA%\\DescargadorHiFi\\compilar): el NDK y CMake fallan
   con espacios y OneDrive bloquea archivos.
 - Usa el JDK y el Android SDK de C:\\CastHiFi\\Herramientas (o ANDROID_HOME / JAVA_HOME si existen).
-- Sin llave de publicación: la APK sale firmada con la llave de depuración del PC (igual que hasta ahora).
+- La APK sale firmada con firma/debug.keystore, la misma llave de la app instalada.
 - Deja la APK en salida/ (ignorada por git), el detalle en salida/compilar.log y el resumen en salida/resumen.txt.
 """
 import glob, os, re, shutil, subprocess, sys

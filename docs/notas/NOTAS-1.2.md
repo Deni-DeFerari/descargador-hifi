@@ -1,4 +1,4 @@
-# Descargador HiFi 1.2: TIDAL vuelve a funcionar
+# Descargador HiFi 1.2 (8 dic 2026): TIDAL vuelve a funcionar
 
 Base: la 1.1. versionCode 3: se instala encima, sin perder las sesiones.
 
@@ -22,5 +22,7 @@ En Python 3.12, con tidaler 0.1.8 y tidalapi 0.8.11:
 - token rechazado (401): mensaje claro y el archivo se conserva;
 - corte de red: el token no se borra.
 
-## No probado
-En el teléfono, con tu cuenta real.
+En el teléfono de Den, con su cuenta real (08-12-2026):
+- TIDAL encontró la sesión guardada y descargó bien;
+- validación de calidad, importar directo, avance con porcentaje, cancelar, desde cero, vaciar e importar todo;
+- portadas de Qobuz y TIDAL.
