@@ -18,7 +18,7 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 - **Importa a la Biblioteca** (`Artista / Año - Álbum`) sin cambiar las etiquetas ni pisar lo que ya existe, y borra la carpeta de la descarga.
 - **Permite actuar sobre todo junto:** importar todo, validar y vaciar. Vaciar no toca la Biblioteca.
 
-Lo que llega con menos calidad que el origen, o incompleto, no se importa solo: queda en «Para revisar».
+Lo que llega con menos calidad que el origen, incompleto o sin ninguna pista que se pueda comparar, no se importa solo: queda en «Para revisar».
 
 **No descarga Dolby Atmos.** Si el enlace es de una edición solo Atmos de TIDAL, llega en estéreo con menos calidad y queda en «Para revisar»: usa el enlace de la edición estéreo.
 

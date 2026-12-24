@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Prueba en el PC (Linux o Windows, con ffmpeg y mutagen) de los álbumes Dolby Atmos de TIDAL.
+"""Prueba en el PC (Linux o Windows, con ffmpeg y mutagen) de la validación de calidad: álbumes Dolby Atmos de TIDAL y
+pistas sin calidad informada.
 
 Uso:  python tools/prueba_atmos.py
 Sin red y sin cuenta: el origen de TIDAL se simula."""
@@ -50,6 +51,29 @@ def main():
         assert motor._validar("tidal", "u", eac3, origen(True, 16, 48000))["estado"] == "igual"
         assert motor._validar("tidal", "u", flac, origen(False))["estado"] == "igual"
 
+        # 2b. Si el servicio no informa la calidad de ninguna pista, no se da por idéntica
+        t = lambda: SimpleNamespace(volume_num=1, track_num=1, name="Pista 1", audio_modes=["STEREO"], get_stream=falla)  # noqa: E731
+        def falla():
+            e = RuntimeError("429 for url: https://api.tidal.com/?sessionId=SECRETO")
+            e.response = SimpleNamespace(status_code=429, json=lambda: {})
+            raise e
+        motor._pistas_tidal = lambda url: ([t()], {})
+        real = motor._origen_tidal("u", True)
+        assert real["fallo"] == "TIDAL respondió 429", real
+        motor._origen = lambda *a, **k: real
+        v = motor._validar("tidal", "u", flac[:1], origen(False, bits=0, n=1))
+        assert v["estado"] == "sin_comparar" and "429" in v["resumen"] and "✔" not in v["resumen"] and "SECRETO" not in v["resumen"], v
+        v = motor._validar("qobuz", "u", flac, origen(False, bits=0))
+        assert v["estado"] == "sin_comparar" and "Qobuz no informó" in v["resumen"], v
+        ajeno = origen(False); [p.update(pista=p["pista"] + 50, titulo="Otra") for p in ajeno["pistas"]]
+        assert "no calzan" in motor._validar("qobuz", "u", flac, ajeno)["resumen"]
+        v = motor._validar("qobuz", "u", flac[:1], origen(False, bits=0))     # además falta una pista
+        assert v["estado"] == "menor" and "no se pudieron comparar" in v["resumen"], v
+        # con una pista comparada sigue siendo «igual» y dice cuántas quedaron sin referencia
+        parcial = origen(False); parcial["pistas"][1]["bits"] = 0
+        v = motor._validar("qobuz", "u", flac, parcial)
+        assert v["estado"] == "igual" and "1 sin referencia" in v["resumen"], v
+
         # 3. Solo cuenta como Atmos la pista que no tiene estéreo
         for modos, esperado in ((["DOLBY_ATMOS"], True), (["STEREO"], False), (["STEREO", "DOLBY_ATMOS"], False), (None, False)):
             assert motor._solo_atmos(SimpleNamespace(audio_modes=modos)) is esperado, modos
@@ -63,7 +87,7 @@ def main():
         except RuntimeError:
             reg.exception("Skipping 'X'.")
         assert reg.lineas == ["✗ Skipping 'X'. TIDAL respondió 401/4005: Asset is not ready"], reg.lineas
-        print("OK: Atmos que llega en estéreo (FLAC o AAC) queda para revisar, el Atmos real y el estéreo no cambian, y los errores llegan con su causa")
+        print("OK: Atmos que llega en estéreo (FLAC o AAC) queda para revisar, el Atmos real y el estéreo no cambian, sin calidad informada no se da por idéntica, y los errores llegan con su causa")
     finally:
         shutil.rmtree(raiz, ignore_errors=True)
 

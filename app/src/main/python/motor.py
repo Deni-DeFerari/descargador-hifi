@@ -586,6 +586,7 @@ def _origen_tidal(url, con_calidad):
         return None
     datos = []
     entrega = collections.Counter()
+    fallo = ""      # por qué no se supo la calidad (el primer error)
     for t in pistas[:80]:
         d = dict(disco=int(getattr(t, "volume_num", 1) or 1), pista=int(getattr(t, "track_num", 0) or 0),
                  titulo=getattr(t, "name", "") or "", bits=0, hz=0, atmos=_solo_atmos(t))
@@ -594,10 +595,10 @@ def _origen_tidal(url, con_calidad):
                 st = t.get_stream()
                 d.update(bits=int(st.bit_depth or 0), hz=int(st.sample_rate or 0))
                 entrega[f"{st.audio_quality}"] += 1
-            except Exception:
-                pass
+            except Exception as e:
+                fallo = fallo or _causa(e)
         datos.append(d)
-    return dict(total=len(pistas), pistas=datos, sesion=sesion,
+    return dict(total=len(pistas), pistas=datos, sesion=sesion, fallo=fallo,
                 entrega=", ".join(str(k) for k in entrega) if entrega else "")
 
 
@@ -641,7 +642,9 @@ def _num(valor):
 
 def _validar(servicio, url, archivos, origen=None):
     """Compara cada archivo con la calidad que ofrece el servicio para esa pista.
-    Devuelve dict(estado='igual'|'menor'|'sin_datos', resumen, detalle)."""
+    Devuelve dict(estado='igual'|'menor'|'sin_datos'|'sin_comparar', resumen, detalle). «sin_datos»: el enlace no se
+    puede comparar o falló la consulta. «sin_comparar» (1.3): se consultó, pero no se pudo comparar ninguna pista;
+    Cola.kt no la importa sola."""
     atmos = {(p["disco"], p["pista"]) for p in (origen or {}).get("pistas", []) if p.get("atmos")}
     if origen is None or (servicio == "tidal" and not any(p.get("bits") for p in origen.get("pistas", []))):
         origen = _origen(servicio, url, con_calidad=True)
@@ -705,9 +708,20 @@ def _validar(servicio, url, archivos, origen=None):
                             f"({obtenido} frente a {_formato(*maximo)}).{causa}{extra}",
                     detalle="\n".join(menores[:30]))
     if faltan:
+        resto = "coinciden con el origen" if iguales else "no se pudieron comparar con el origen"
         return dict(estado="menor", detalle="",
                     resumen=f"✖ Faltan {faltan} de {origen['total']} pista(s); las {len(medidas)} descargadas"
-                            f" coinciden con el origen ({obtenido or '—'}). Reintenta desde cero.")
+                            f" {resto} ({obtenido or '—'}). Reintenta desde cero.")
+    if not iguales:
+        # Antes decía «✔ 0 pista(s) idénticas… N sin referencia» y se importaba sola
+        nombre = "Qobuz" if servicio == "qobuz" else "TIDAL"
+        if any(p.get("bits") for p in origen["pistas"]):
+            motivo = f"las pistas descargadas no calzan con la lista de {nombre}"
+        else:
+            motivo = f"{nombre} no informó la calidad de ninguna" + (f" ({origen['fallo']})" if origen.get("fallo") else "")
+        return dict(estado="sin_comparar", detalle="",
+                    resumen=f"⚠ No se pudo comparar ninguna de las {len(medidas)} pista(s): {motivo}. Descargado en {obtenido}."
+                            " Pulsa Validar para reintentar.")
     estado = "igual"
     resumen = (f"✔ {iguales} pista(s) idénticas a la calidad de origen ({obtenido})."
                + (f" {sin_ref} sin referencia." if sin_ref else ""))

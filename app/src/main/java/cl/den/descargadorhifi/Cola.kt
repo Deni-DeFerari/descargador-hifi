@@ -37,7 +37,7 @@ object Cola {
         @Volatile var detalle = ""          // mensaje de error o informe de importación
         @Volatile var analizar = ""         // carpeta en DescargasHiFi
         @Volatile var biblioteca = ""       // carpeta del álbum ya importado
-        @Volatile var validacion = ""       // igual · menor · sin_datos
+        @Volatile var validacion = ""       // igual · menor · sin_datos · sin_comparar
         @Volatile var resumen = ""          // resumen de la validación de calidad
         @Volatile var detalleCalidad = ""
         @Volatile var fase = ""
@@ -148,8 +148,11 @@ object Cola {
                 t.detalle = r.optString("avisos")
                 t.porcentaje = 100
                 t.estado = Estado.LISTO
-                if (t.validacion != "menor") {
-                    if (importarDirecto) importar(t) else t.abrirSolo = true
+                when {
+                    t.validacion == "menor" -> {}                 // queda en «Para revisar»
+                    !importarDirecto -> t.abrirSolo = true
+                    t.validacion == "sin_comparar" -> {}          // 1.3: no se comparó ninguna pista, decide Den
+                    else -> importar(t)
                 }
             } else {
                 t.detalle = r.optString("mensaje")

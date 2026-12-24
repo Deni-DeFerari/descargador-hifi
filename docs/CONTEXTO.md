@@ -9,7 +9,7 @@ App Android propia de Den para descargar álbumes de TIDAL y Qobuz en su calidad
 | 1.0 (2 dic 2026) | Cola de 5, portapapeles, avance con %, cancelar o desde cero, validación contra el origen, importar directo o con el Separador, importar todo y vaciar. |
 | 1.1 (5 dic 2026) | Portadas: se revisa e incrusta la que falte después de descargar; la imagen del álbum se importa con el audio. |
 | 1.2 (8 dic 2026) | TIDAL: el login se nota al instante, sin cerrar la app, y un corte de red ya no borra la sesión guardada. |
-| 1.3 (24 dic 2026) | TIDAL: una edición solo Atmos que llega en estéreo queda para revisar, con aviso; los errores de cada pista muestran su causa. No descarga Atmos. |
+| 1.3 (24 dic 2026) | TIDAL: una edición solo Atmos que llega en estéreo queda para revisar, con aviso; los errores de cada pista muestran su causa. No descarga Atmos. Si no se pudo comparar ninguna pista, la descarga queda para revisar. |
 
 Las notas completas están en `docs/notas/`. Respaldos de código anteriores: `docs/historia/` (solo consulta).
 
