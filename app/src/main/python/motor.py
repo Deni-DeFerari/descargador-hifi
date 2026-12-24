@@ -569,6 +569,16 @@ def _pistas_tidal(url):
     return None, sesion
 
 
+def _solo_atmos(pista):
+    """True si TIDAL ofrece esta pista solo en Dolby Atmos (los álbumes Atmos suelen ser una edición aparte)."""
+    modos = [str(m) for m in getattr(pista, "audio_modes", None) or []]
+    return "DOLBY_ATMOS" in modos and "STEREO" not in modos
+
+
+AVISO_ATMOS = ("Este enlace es de la edición Dolby Atmos. La app descarga en estéreo sin pérdida y no pide Atmos a TIDAL: "
+               "usa el enlace de la edición estéreo del álbum.")
+
+
 def _origen_tidal(url, con_calidad):
     """Pistas de TIDAL; con_calidad=True consulta además el formato real de cada una (1 llamada por pista)."""
     pistas, sesion = _pistas_tidal(url)
@@ -578,7 +588,7 @@ def _origen_tidal(url, con_calidad):
     entrega = collections.Counter()
     for t in pistas[:80]:
         d = dict(disco=int(getattr(t, "volume_num", 1) or 1), pista=int(getattr(t, "track_num", 0) or 0),
-                 titulo=getattr(t, "name", "") or "", bits=0, hz=0)
+                 titulo=getattr(t, "name", "") or "", bits=0, hz=0, atmos=_solo_atmos(t))
         if con_calidad:
             try:
                 st = t.get_stream()
@@ -611,6 +621,16 @@ def _medir(ruta):
         return 0, 0
 
 
+def _es_aac(ruta):
+    """True si el archivo es AAC (con pérdida). E-AC-3 y AC-4 (Atmos), ALAC y FLAC no lo son."""
+    try:
+        from mutagen import File as MFile
+        f = MFile(ruta)
+        return str(getattr(getattr(f, "info", None), "codec", "") or "").startswith("mp4a")
+    except Exception:
+        return False
+
+
 def _num(valor):
     m = re.match(r"\s*(\d+)", str(valor or ""))
     return int(m.group(1)) if m else 0
@@ -619,8 +639,10 @@ def _num(valor):
 def _validar(servicio, url, archivos, origen=None):
     """Compara cada archivo con la calidad que ofrece el servicio para esa pista.
     Devuelve dict(estado='igual'|'menor'|'sin_datos', resumen, detalle)."""
+    atmos = {(p["disco"], p["pista"]) for p in (origen or {}).get("pistas", []) if p.get("atmos")}
     if origen is None or (servicio == "tidal" and not any(p.get("bits") for p in origen.get("pistas", []))):
         origen = _origen(servicio, url, con_calidad=True)
+    atmos |= {(p["disco"], p["pista"]) for p in (origen or {}).get("pistas", []) if p.get("atmos")}
     medidas = []
     for a in archivos:
         t = _etiquetas(a)
@@ -629,6 +651,13 @@ def _validar(servicio, url, archivos, origen=None):
                             pista=_num(t.get("tracknumber")), titulo=t.get("title", ""), bits=bits, hz=hz))
     formatos = collections.Counter(_formato(m["bits"], m["hz"]) for m in medidas)
     obtenido = ", ".join(f"{n}× {f}" if len(formatos) > 1 else f for f, n in formatos.most_common())
+
+    # Al pedir una pista solo Atmos en estéreo, TIDAL puede entregar AAC. TIDAL informa ese AAC como 16/44.1, así que
+    # al comparar bits y frecuencia parecía «idéntica al origen».
+    en_aac = [m["nombre"] for m, a in zip(medidas, archivos) if (m["disco"], m["pista"]) in atmos and _es_aac(a)]
+    if en_aac:
+        return dict(estado="menor", detalle="\n".join(f"{n}: AAC estéreo (origen Dolby Atmos)" for n in en_aac[:30]),
+                    resumen=f"✖ {len(en_aac)} de {len(medidas)} pista(s) llegaron en AAC estéreo, con pérdida. {AVISO_ATMOS}")
 
     if not origen or origen.get("error") or not origen.get("pistas"):
         motivo = (origen or {}).get("error") or "este tipo de enlace (playlist, artista o mix) no se puede comparar"
@@ -681,6 +710,52 @@ def _validar(servicio, url, archivos, origen=None):
 
 # ---------------------------------------------------------------- Descarga
 
+def _causa(e):
+    """Texto corto de un error de red o de TIDAL, sin la URL (lleva el id de la sesión)."""
+    resp = getattr(e, "response", None)
+    if resp is None:
+        resp = getattr(getattr(e, "__cause__", None), "response", None)
+    if resp is not None:
+        try:
+            d = resp.json()
+        except Exception:
+            d = {}
+        d = d if isinstance(d, dict) else {}
+        codigo = f"{resp.status_code}" + (f"/{d['subStatus']}" if d.get("subStatus") else "")
+        return f"TIDAL respondió {codigo}" + (f": {d['userMessage']}" if d.get("userMessage") else "")
+    return f"{type(e).__name__}: {str(e).split(' for url')[0][:160]}"
+
+
+class _RegistroTidal:
+    """Junta los errores de tidaler, que baja cada pista en hilos propios: lo que imprimían esos hilos no llegaba a la
+    tarjeta (se veía solo «Finished list…») y tidaler no dice la causa."""
+
+    def __init__(self):
+        self._candado = threading.Lock()
+        self.lineas = []
+
+    def _anotar(self, texto):
+        with self._candado:
+            if texto not in self.lineas:
+                self.lineas.append(texto)
+
+    def debug(self, valor):
+        pass
+
+    def info(self, valor):
+        if not str(valor).startswith(("Downloaded item", "Finished list")):
+            self._anotar(str(valor))
+
+    def error(self, valor):
+        self._anotar(f"✗ {valor}")
+
+    warning = critical = error
+
+    def exception(self, valor):
+        e = sys.exc_info()[1]
+        self._anotar(f"✗ {valor}" + (f" {_causa(e)}" if e is not None else ""))
+
+
 def _descargar_tidal(url, carpeta, abortar):
     from types import SimpleNamespace
 
@@ -689,23 +764,26 @@ def _descargar_tidal(url, carpeta, abortar):
     from tidaler.config import HandlingApp, Settings
     from tidaler.constants import CTX_TIDAL
     from tidaler.download import Download
-    from tidaler.helper.wrapper import LoggerWrapped
 
     settings = Settings()
     tidal = _sesion_tidal()
     handling = HandlingApp()
     progreso_rich = Progress(auto_refresh=False)
+    registro = _RegistroTidal()
     dl = Download(
         tidal_obj=tidal,
         skip_existing=False,          # siempre desde cero dentro de la carpeta del trabajo
         path_base=carpeta,            # cada trabajo con su propia carpeta: permite descargas simultáneas
-        fn_logger=LoggerWrapped(progreso_rich.print),
+        fn_logger=registro,
         progress=progreso_rich,
         progress_overall=Progress(auto_refresh=False),
         event_abort=abortar,          # propio de este trabajo: cancelar no afecta a los demás
         event_run=handling.event_run,
     )
-    return cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
+    try:
+        return cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
+    finally:
+        print("\n".join(registro.lineas))   # en este hilo, para que _capturar lo recoja
 
 
 def _descargar_qobuz(id_trabajo, url):
@@ -765,7 +843,10 @@ def descargar(id_trabajo, url):
     if not archivos:
         shutil.rmtree(carpeta, ignore_errors=True)  # nada que conservar: la carpeta queda limpia
         _fase(id_trabajo, fase="Error")
-        return _json(ok=False, mensaje=texto or "No se descargó ninguna canción.")
+        mensaje = texto or "No se descargó ninguna canción."
+        if any(p.get("atmos") for p in (origen or {}).get("pistas") or []):
+            mensaje = f"{AVISO_ATMOS}\n\n{mensaje}"
+        return _json(ok=False, mensaje=mensaje)
 
     _fase(id_trabajo, fase="Revisando portadas")
     incrustadas, sin_portada = _asegurar_portadas(carpeta, (origen or {}).get("portada") or "")

@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Prueba en el PC (Linux o Windows, con ffmpeg y mutagen) de los álbumes Dolby Atmos de TIDAL.
+
+Uso:  python tools/prueba_atmos.py
+Sin red y sin cuenta: el origen de TIDAL se simula."""
+import os, shutil, subprocess, sys, tempfile
+from types import SimpleNamespace
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(AQUI, "..", "app", "src", "main", "python"))
+import motor  # noqa: E402
+from mutagen.flac import FLAC  # noqa: E402
+from mutagen.mp4 import MP4  # noqa: E402
+
+
+def audio(ruta, codec, n, hz=44100, canales=2):
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration=1:sample_rate={hz}",
+                    "-ac", str(canales), "-c:a", codec, *(["-f", "mp4"] if codec != "flac" else []), ruta], check=True)
+    if codec == "flac":
+        a = FLAC(ruta); a["tracknumber"], a["title"] = str(n), f"Pista {n}"
+    else:
+        a = MP4(ruta); a["trkn"], a["\xa9nam"] = [(n, 2)], f"Pista {n}"
+    a.save()
+    return ruta
+
+
+def origen(atmos, bits=16, hz=44100, n=2):
+    return dict(total=n, pistas=[dict(disco=1, pista=i + 1, titulo=f"Pista {i + 1}", bits=bits, hz=hz, atmos=atmos) for i in range(n)])
+
+
+def main():
+    raiz = tempfile.mkdtemp(prefix="atmos_")
+    try:
+        r = lambda n: os.path.join(raiz, n)  # noqa: E731
+        aac = [audio(r(f"a{n}.m4a"), "aac", n) for n in (1, 2)]
+        eac3 = [audio(r(f"e{n}.m4a"), "eac3", n, 48000, 6) for n in (1, 2)]
+        flac = [audio(r(f"f{n}.flac"), "flac", n) for n in (1, 2)]
+
+        # 1. Edición Atmos que llega en AAC: antes decía «idénticas a la calidad de origen» y se importaba sola
+        v = motor._validar("tidal", "u", aac, origen(True))
+        assert v["estado"] == "menor" and "2 de 2" in v["resumen"] and "Atmos" in v["resumen"], v
+        # 1b. también si la segunda consulta del origen falla
+        motor._origen = lambda *a, **k: dict(error="sin red")
+        assert motor._validar("tidal", "u", aac, origen(True, bits=0))["estado"] == "menor"
+        # 2. Lo que no cambia: AAC de una pista que no es Atmos, audio Atmos real y FLAC
+        assert motor._validar("tidal", "u", aac, origen(False))["estado"] == "igual"
+        assert motor._validar("tidal", "u", eac3, origen(True, 16, 48000))["estado"] == "igual"
+        assert motor._validar("tidal", "u", flac, origen(True))["estado"] == "igual"
+
+        # 3. Solo cuenta como Atmos la pista que no tiene estéreo
+        for modos, esperado in ((["DOLBY_ATMOS"], True), (["STEREO"], False), (["STEREO", "DOLBY_ATMOS"], False), (None, False)):
+            assert motor._solo_atmos(SimpleNamespace(audio_modes=modos)) is esperado, modos
+
+        # 4. Los errores de las pistas llegan con su causa y sin la URL
+        reg = motor._RegistroTidal()
+        try:
+            e = RuntimeError("401 Client Error for url: https://api.tidal.com/?sessionId=SECRETO")
+            e.response = SimpleNamespace(status_code=401, json=lambda: dict(subStatus=4005, userMessage="Asset is not ready"))
+            raise e
+        except RuntimeError:
+            reg.exception("Skipping 'X'.")
+        assert reg.lineas == ["✗ Skipping 'X'. TIDAL respondió 401/4005: Asset is not ready"], reg.lineas
+        print("OK: Atmos en AAC se marca con menos calidad, Atmos real y FLAC no cambian, y los errores llegan con su causa")
+    finally:
+        shutil.rmtree(raiz, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
