@@ -6,7 +6,7 @@
 - **Hecho:** código integrado en `main`; notas en `docs/notas/NOTAS-1.3.md`. Pasan `tools/prueba_atmos.py` y `tools/prueba_portadas.py`, sin red.
 - **Le toca a Den:** en `C:\Proyectos\descargador-hifi`, `git pull` y `python tools/compilar.py` (compila e instala encima). Decidió compilarla en su PC.
 - **Falta probar en el teléfono,** con Wi-Fi: https://tidal.com/album/532465744. Debería quedar en «Para revisar» con el aviso de edición Atmos, sin importarse sola. Si no aparece el aviso, anotar qué dice la tarjeta: la causa (edición solo Atmos) se dedujo del código y no está confirmada con la cuenta real.
-- **Falta en GitHub:** crear el release v1.3 cuando la APK compile.
+- **Falta en GitHub:** la etiqueta y el release v1.3, cuando la APK compile. La sesión web no pudo subir la etiqueta: créala junto con el release, sobre el commit `7757cd4`.
 
 ## Pendientes
 - Adjuntar las APK de `salida/` a los releases v1.1 y v1.2 (se comprobó que corresponden a su etiqueta). De la 1.0 no hay APK.
