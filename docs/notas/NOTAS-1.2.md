@@ -26,3 +26,6 @@ En el teléfono de Den, con su cuenta real (08-12-2026):
 - TIDAL encontró la sesión guardada y descargó bien;
 - validación de calidad, importar directo, avance con porcentaje, cancelar, desde cero, vaciar e importar todo;
 - portadas de Qobuz y TIDAL.
+
+## Problema conocido
+- Las ediciones Dolby Atmos de TIDAL se descargan en estéreo de menor calidad, no en Atmos (lo reportó Den el 24-12-2026).

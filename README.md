@@ -7,7 +7,8 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 | Versión actual | **1.2** (versionCode 3), del 8 de diciembre de 2026 |
 | Paquete | `cl.den.descargadorhifi` |
 | Android | 8.0 o superior (minSdk 26, targetSdk 35), solo arm64-v8a |
-| APK | [Releases](https://github.com/Deni-DeFerari/descargador-hifi/releases) |
+| Versiones | [Releases](https://github.com/Deni-DeFerari/descargador-hifi/releases) |
+| APK | `salida/`, en el PC donde se compiló |
 
 ## Qué hace
 - **Recibe enlaces de tres formas:** compartiendo desde TIDAL o Qobuz, pegando solo el portapapeles al abrir la app, o a mano. Acepta varios enlaces a la vez y les quita lo que sobra.
@@ -18,6 +19,8 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 - **Permite actuar sobre todo junto:** importar todo, validar y vaciar. Vaciar no toca la Biblioteca.
 
 Lo que llega con menos calidad que el origen, o incompleto, no se importa solo: queda en «Para revisar».
+
+**No descarga Dolby Atmos.** Si el enlace es de una edición Atmos de TIDAL, llega en estéreo y con menos calidad: usa el enlace de la edición estéreo.
 
 ## Primer uso
 1. Instala la APK y acepta el permiso de acceso a todos los archivos.

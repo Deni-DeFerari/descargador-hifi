@@ -13,10 +13,11 @@ App Android propia de Den para descargar álbumes de TIDAL y Qobuz en su calidad
 Las notas completas están en `docs/notas/`. Respaldos de código anteriores: `docs/historia/` (solo consulta).
 
 ## Estado
-La 1.2 está instalada en el teléfono de Den. El 08-12-2026 quedaron probados ahí: descarga de TIDAL, portadas de TIDAL y Qobuz, validación de calidad, importar directo, avance con porcentaje, cancelar, desde cero, vaciar e importar todo. No hay pendientes abiertos.
+La 1.2 está instalada en el teléfono de Den. El 08-12-2026 quedaron probados ahí: descarga de TIDAL, portadas de TIDAL y Qobuz, validación de calidad, importar directo, avance con porcentaje, cancelar, desde cero, vaciar e importar todo. Pendiente: el aviso de las ediciones Atmos (ver `docs/EN-CURSO.md`).
 
 ## Límites conocidos
 - **Qobuz no se puede cortar a la mitad.** Al cancelar, el cupo se libera de inmediato, pero la descarga termina por detrás y se descarta. TIDAL se detiene en la pista siguiente.
+- **No descarga Dolby Atmos.** La app pide estéreo sin pérdida. Una edición solo Atmos de TIDAL llega en estéreo de menor calidad, y la 1.2 la da por «idéntica al origen» porque consulta el origen de la misma forma. El soporte Atmos de `tidaler` (`download_dolby_atmos`) está apagado: cambia la sesión a las credenciales de otro cliente y usa `login_token()`, que puede borrar el token.
 - **La calidad solo se compara en álbumes y canciones.** Con playlists, artistas o mixes, o si falla la consulta al servicio, la app dice que no se pudo comparar y, con «Importar directo» activado, importa igual.
 - **En TIDAL se comparan hasta 80 pistas por enlace;** el resto queda sin referencia.
 - **Si falta la portada y no hay imagen en la carpeta, solo se puede bajar en Qobuz.** En TIDAL, la app avisa «canción(es) sin portada».

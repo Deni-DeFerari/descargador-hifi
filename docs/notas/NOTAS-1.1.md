@@ -15,7 +15,6 @@ Arreglo (`motor.py`):
 
 ## Probado
 - `python tools/prueba_portadas.py` (en Linux, con ffmpeg y mutagen): Qobuz de dos discos sin `cover.jpg` (se baja una vez, en resolución original, y se incrusta en las 4 pistas), carpeta con `cover.jpg`, aviso cuando no hay imagen, e importación con la imagen.
-
 - Compilada en el PC e instalada encima en el teléfono el 05-12-2026.
 - En el teléfono, las portadas de Qobuz y TIDAL llegan bien (lo confirmó Den el 08-12-2026).
 
