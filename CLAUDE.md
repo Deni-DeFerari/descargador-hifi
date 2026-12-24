@@ -14,7 +14,7 @@ Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única
 ## Computador nuevo (una sola vez)
 1. Instala Git para Windows y Python 3. La identidad de git es `Deni-DeFerari` / `Deni-DeFerari@users.noreply.github.com`; si falta, `tools/traspaso.py` la configura en el repositorio.
 2. Clona el repositorio: `git clone https://github.com/Deni-DeFerari/descargador-hifi.git C:\Proyectos\descargador-hifi`. La primera vez pide iniciar sesión en GitHub.
-3. Instala el JDK 17 y el Android SDK con el NDK, y Python 3.12 (Chaquopy lo usa para instalar los paquetes al compilar). Puedes copiar la carpeta `C:\CastHiFi\Herramientas` del otro computador o instalar Android Studio: `tools/compilar.py` busca en `C:\CastHiFi\Herramientas`, en `ANDROID_HOME`/`JAVA_HOME` y en Android Studio.
+3. Instala el JDK 17 (`winget install EclipseAdoptium.Temurin.17.JDK`), el Android SDK y Python 3.12 (Chaquopy lo usa para instalar los paquetes al compilar). El NDK solo hace falta para recompilar FFmpeg. `tools/compilar.py` busca el SDK en `C:\CastHiFi\Herramientas`, `ANDROID_HOME` y `%LOCALAPPDATA%\Android\Sdk`, y el JDK también en `JAVA_HOME` y las carpetas habituales; descarta los que no sean del 17 al 24. En el PC Denchino ya no existe `C:\CastHiFi` (24-12-2026).
 4. Empareja el teléfono con ese computador: Opciones de desarrollador › Depuración inalámbrica › Vincular con código, y después `adb pair <IP>:<puerto>` y `adb connect <IP>:<puerto>`.
 5. Abre Claude Code en `C:\Proyectos\descargador-hifi`.
 

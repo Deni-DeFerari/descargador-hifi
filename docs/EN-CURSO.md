@@ -5,6 +5,7 @@
 ## En curso: compilar y probar la 1.3 (ediciones Dolby Atmos de TIDAL)
 - **Hecho:** código integrado en `main`; notas en `docs/notas/NOTAS-1.3.md`. Pasan `tools/prueba_atmos.py` y `tools/prueba_portadas.py`, sin red.
 - **Le toca a Den:** en `C:\Proyectos\descargador-hifi`, `git pull` y `python tools/compilar.py` (compila e instala encima). Decidió compilarla en su PC.
+- **Primer intento (24-12-2026, PC Denchino):** falló porque compilaba con Java 8; no fue el código. El JDK 17 estaba en `C:\CastHiFi`, que ya no existe. Hay que instalarlo (`winget install EclipseAdoptium.Temurin.17.JDK`); `compilar.py` ahora revisa la versión de Java.
 - **Falta probar en el teléfono,** con Wi-Fi: https://tidal.com/album/532465744. Debería quedar en «Para revisar» con el aviso de edición Atmos, sin importarse sola. Si no aparece el aviso, anotar qué dice la tarjeta: la causa (edición solo Atmos) se dedujo del código y no está confirmada con la cuenta real.
 - **Falta en GitHub:** la etiqueta y el release v1.3, cuando la APK compile. La sesión web no pudo subir la etiqueta: créala junto con el release, sobre el commit `7757cd4`.
 

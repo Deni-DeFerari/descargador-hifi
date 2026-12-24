@@ -7,7 +7,8 @@ Uso (en Windows, desde la carpeta del repositorio):
 
 - Compila en una copia fuera de OneDrive y sin espacios (%LOCALAPPDATA%\\DescargadorHiFi\\compilar): el NDK y CMake fallan
   con espacios y OneDrive bloquea archivos.
-- Usa el JDK y el Android SDK de C:\\CastHiFi\\Herramientas (o ANDROID_HOME / JAVA_HOME si existen).
+- Usa el Android SDK de C:\\CastHiFi\\Herramientas (o ANDROID_HOME) y busca un JDK 17: ahí, en JAVA_HOME, en Android Studio
+  y en las carpetas habituales. Mira la versión de cada uno: un JAVA_HOME con Java 8 se descarta.
 - La APK sale firmada con firma/debug.keystore, la misma llave de la app instalada.
 - Deja la APK en salida/ (ignorada por git), el detalle en salida/compilar.log y el resumen en salida/resumen.txt.
 """
@@ -39,6 +40,35 @@ def alto(m):
 def primero(*c):
     return next((Path(x) for x in c if x and Path(x).exists()), None)
 
+EXE = ".exe" if os.name == "nt" else ""
+def version_java(casa):
+    """Versión mayor del JDK en esa carpeta (8, 17, 21…), o 0 si no es un JDK completo o no arranca."""
+    if not Path(casa, "bin", "javac" + EXE).exists(): return 0
+    try:
+        r = subprocess.run([str(Path(casa, "bin", "java" + EXE)), "-version"], capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    m = re.search(r'version "(?:1\.)?(\d+)', r.stderr + r.stdout)
+    return int(m.group(1)) if m else 0
+
+def elegir_jdk():
+    """El JDK para compilar: de 17 a 24 (lo que aceptan AGP 8.9 y Gradle 8.14), y el 17 si está. JAVA_HOME puede apuntar a
+    un Java 8 de otro programa (pasó el 24-12-2026), así que se mira la versión de cada uno."""
+    pf = Path(os.environ.get("ProgramFiles", r"C:\Program Files")); local = Path(os.environ.get("LOCALAPPDATA", ""), "Programs")
+    casas = [Path(p).parents[1] for p in sorted(glob.glob(str(HERR / "**" / "bin" / ("javac" + EXE)), recursive=True))]
+    casas += [Path(os.environ[v]) for v in ("JAVA_HOME", "JDK_HOME") if os.environ.get(v)]
+    casas += [pf / "Android" / "Android Studio" / "jbr", local / "Android Studio" / "jbr"]
+    for base in (pf / "Java", pf / "Eclipse Adoptium", pf / "Microsoft", pf / "Zulu", pf / "Amazon Corretto", local / "Eclipse Adoptium",
+                 Path.home() / ".jdks", Path.home() / ".gradle" / "jdks"):
+        casas += [Path(p).parents[1] for p in sorted(glob.glob(str(base / "*" / "bin" / ("javac" + EXE))))]
+    vistos = {c: version_java(c) for c in dict.fromkeys(casas) if c.exists()}
+    sirven = [(v != 17, v, i, c) for i, (c, v) in enumerate(vistos.items()) if 17 <= v <= 24]
+    if sirven:
+        _, v, _, c = min(sirven)
+        return c, v
+    alto("no encuentro un JDK 17 (sirve del 17 al 24). Encontré: " + ("; ".join((f"Java {v} en {c}" if v else f"{c} (no es un JDK completo)") for c, v in vistos.items()) or "ninguno")
+         + ". Instálalo con: winget install EclipseAdoptium.Temurin.17.JDK")
+
 # 1. Copia limpia del repositorio
 ver = re.search(r'versionName\s*=?\s*["\']([^"\']+)', next((p.read_text(encoding="utf-8") for p in
       [REPO / "app" / "build.gradle.kts", REPO / "app" / "build.gradle"] if p.exists()), ""))
@@ -60,12 +90,11 @@ for f in FIRMA:
     if not s.exists(): alto(f"falta firma/{f}")
     shutil.copy2(s, PROY / f)
 env = dict(os.environ, ANDROID_HOME=str(SDK), ANDROID_SDK_ROOT=str(SDK))
-if not env.get("JAVA_HOME") or not Path(env["JAVA_HOME"], "bin", "java.exe").exists():
-    jdk = next((Path(p).parents[1] for p in glob.glob(str(HERR / "**" / "bin" / "java.exe"), recursive=True)), None)
-    jdk = jdk or primero(r"C:\Program Files\Android\Android Studio\jbr", r"C:\Program Files\Android\Android Studio\jre")
-    if jdk: env["JAVA_HOME"] = str(jdk)
-    elif not shutil.which("java"): alto("no encuentro Java (JAVA_HOME ni C:\\CastHiFi\\Herramientas)")
+jdk, ver_jdk = elegir_jdk()
+env["JAVA_HOME"] = str(jdk)
+env["PATH"] = str(jdk / "bin") + os.pathsep + env.get("PATH", "")
 dice("2 SDK:", SDK, "· firma:", ", ".join(FIRMA) or "(debug)")
+dice(f"  Java {ver_jdk}: {jdk}")
 
 # 3. Compilar y probar
 dice("3 compilando y probando (unos minutos)...")
