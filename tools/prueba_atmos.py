@@ -42,10 +42,13 @@ def main():
         # 1b. también si la segunda consulta del origen falla
         motor._origen = lambda *a, **k: dict(error="sin red")
         assert motor._validar("tidal", "u", aac, origen(True, bits=0))["estado"] == "menor"
-        # 2. Lo que no cambia: AAC de una pista que no es Atmos, audio Atmos real y FLAC
+        # 1c. y en FLAC, que es el caso de Den (24-12-2026)
+        v = motor._validar("tidal", "u", flac, origen(True))
+        assert v["estado"] == "menor" and "FLAC" in v["resumen"], v
+        # 2. Lo que no cambia: estéreo de una pista que no es Atmos y audio Atmos real
         assert motor._validar("tidal", "u", aac, origen(False))["estado"] == "igual"
         assert motor._validar("tidal", "u", eac3, origen(True, 16, 48000))["estado"] == "igual"
-        assert motor._validar("tidal", "u", flac, origen(True))["estado"] == "igual"
+        assert motor._validar("tidal", "u", flac, origen(False))["estado"] == "igual"
 
         # 3. Solo cuenta como Atmos la pista que no tiene estéreo
         for modos, esperado in ((["DOLBY_ATMOS"], True), (["STEREO"], False), (["STEREO", "DOLBY_ATMOS"], False), (None, False)):
@@ -60,7 +63,7 @@ def main():
         except RuntimeError:
             reg.exception("Skipping 'X'.")
         assert reg.lineas == ["✗ Skipping 'X'. TIDAL respondió 401/4005: Asset is not ready"], reg.lineas
-        print("OK: Atmos en AAC se marca con menos calidad, Atmos real y FLAC no cambian, y los errores llegan con su causa")
+        print("OK: Atmos que llega en estéreo (FLAC o AAC) queda para revisar, el Atmos real y el estéreo no cambian, y los errores llegan con su causa")
     finally:
         shutil.rmtree(raiz, ignore_errors=True)
 

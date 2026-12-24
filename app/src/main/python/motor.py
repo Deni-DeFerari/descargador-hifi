@@ -621,14 +621,17 @@ def _medir(ruta):
         return 0, 0
 
 
-def _es_aac(ruta):
-    """True si el archivo es AAC (con pérdida). E-AC-3 y AC-4 (Atmos), ALAC y FLAC no lo son."""
+def _codec_estereo(ruta):
+    """«FLAC» o «AAC» si el archivo es estéreo común; "" si es E-AC-3 o AC-4 (los que llevan Atmos) o no se sabe."""
     try:
         from mutagen import File as MFile
         f = MFile(ruta)
-        return str(getattr(getattr(f, "info", None), "codec", "") or "").startswith("mp4a")
+        if type(f).__name__ == "FLAC":
+            return "FLAC"
+        codec = str(getattr(getattr(f, "info", None), "codec", "") or "").lower()
+        return "AAC" if codec.startswith("mp4a") else codec.upper() if codec in ("flac", "alac") else ""
     except Exception:
-        return False
+        return ""
 
 
 def _num(valor):
@@ -652,12 +655,15 @@ def _validar(servicio, url, archivos, origen=None):
     formatos = collections.Counter(_formato(m["bits"], m["hz"]) for m in medidas)
     obtenido = ", ".join(f"{n}× {f}" if len(formatos) > 1 else f for f, n in formatos.most_common())
 
-    # Al pedir una pista solo Atmos en estéreo, TIDAL puede entregar AAC. TIDAL informa ese AAC como 16/44.1, así que
-    # al comparar bits y frecuencia parecía «idéntica al origen».
-    en_aac = [m["nombre"] for m, a in zip(medidas, archivos) if (m["disco"], m["pista"]) in atmos and _es_aac(a)]
-    if en_aac:
-        return dict(estado="menor", detalle="\n".join(f"{n}: AAC estéreo (origen Dolby Atmos)" for n in en_aac[:30]),
-                    resumen=f"✖ {len(en_aac)} de {len(medidas)} pista(s) llegaron en AAC estéreo, con pérdida. {AVISO_ATMOS}")
+    # Al pedir una pista solo Atmos en estéreo, TIDAL entrega una mezcla estéreo reducida, en FLAC (lo que vio Den el
+    # 24-12-2026) o en AAC, y el origen se consulta igual: al comparar bits y frecuencia parecía «idéntica al origen».
+    estereo = [(m["nombre"], c) for m, a in zip(medidas, archivos)
+               if (m["disco"], m["pista"]) in atmos and (c := _codec_estereo(a))]
+    if estereo:
+        codecs = " y ".join(sorted({c for _, c in estereo}))
+        return dict(estado="menor", detalle="\n".join(f"{n}: {c} estéreo (origen Dolby Atmos)" for n, c in estereo[:30]),
+                    resumen=f"✖ {len(estereo)} de {len(medidas)} pista(s) llegaron en {codecs} estéreo ({obtenido}), no en Atmos. "
+                            f"{AVISO_ATMOS}")
 
     if not origen or origen.get("error") or not origen.get("pistas"):
         motivo = (origen or {}).get("error") or "este tipo de enlace (playlist, artista o mix) no se puede comparar"
