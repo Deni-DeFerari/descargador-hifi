@@ -27,7 +27,8 @@ Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única
     - `importar`, `listar_pendientes`, `descartar`, `vaciar`;
     - `login_tidal` (PKCE: el usuario pega la URL de la página «Oops»), `login_qobuz` (token);
     - `_cargar_sesion_tidal` (1.2): relee el token cada vez y no lo borra si falla la red. No vuelvas a `Tidal.login_token()` de `tidaler`: es lo que fallaba;
-    - `_asegurar_portadas` (1.1): incrusta la portada que falte, antes de validar.
+    - `_asegurar_portadas` (1.1): incrusta la portada que falte, antes de validar;
+    - `_solo_atmos` y `_RegistroTidal` (1.3): detectan las ediciones solo Atmos y llevan la causa de los errores de TIDAL a la tarjeta.
 - **`Cola.kt`** es la cola de trabajos: hasta 5 descargas a la vez, más un hilo en serie para configurar, importar y validar.
   - `importarDirecto`: importa a la Biblioteca apenas valida. Si está apagado, abre la descarga en el Separador de Pistas.
   - `importarTodo()` importa todo menos lo que llegó con menos calidad que el origen.

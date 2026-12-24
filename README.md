@@ -4,7 +4,7 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 
 | | |
 |---|---|
-| Versión actual | **1.2** (versionCode 3), del 8 de diciembre de 2026 |
+| Versión actual | **1.3** (versionCode 4), del 24 de diciembre de 2026 |
 | Paquete | `cl.den.descargadorhifi` |
 | Android | 8.0 o superior (minSdk 26, targetSdk 35), solo arm64-v8a |
 | Versiones | [Releases](https://github.com/Deni-DeFerari/descargador-hifi/releases) |
@@ -20,7 +20,7 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 
 Lo que llega con menos calidad que el origen, o incompleto, no se importa solo: queda en «Para revisar».
 
-**No descarga Dolby Atmos.** Si el enlace es de una edición Atmos de TIDAL, llega en estéreo y con menos calidad: usa el enlace de la edición estéreo.
+**No descarga Dolby Atmos.** Si el enlace es de una edición solo Atmos de TIDAL, llega en estéreo con menos calidad y queda en «Para revisar»: usa el enlace de la edición estéreo.
 
 ## Primer uso
 1. Instala la APK y acepta el permiso de acceso a todos los archivos.
