@@ -28,4 +28,4 @@ En el teléfono de Den, con su cuenta real (08-12-2026):
 - portadas de Qobuz y TIDAL.
 
 ## Problema conocido
-- Las ediciones Dolby Atmos de TIDAL se descargan en estéreo de menor calidad, no en Atmos (lo reportó Den el 24-12-2026).
+- Las ediciones Dolby Atmos de TIDAL se descargan en estéreo, no en Atmos (lo reportó Den el 24-12-2026).

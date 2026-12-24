@@ -14,15 +14,16 @@ App Android propia de Den para descargar álbumes de TIDAL y Qobuz en su calidad
 Las notas completas están en `docs/notas/`. Respaldos de código anteriores: `docs/historia/` (solo consulta).
 
 ## Estado
-La 1.2 está instalada en el teléfono de Den. El 08-12-2026 quedaron probados ahí: descarga de TIDAL, portadas de TIDAL y Qobuz, validación de calidad, importar directo, avance con porcentaje, cancelar, desde cero, vaciar e importar todo. La 1.3 falta probarla en el teléfono (ver `docs/EN-CURSO.md`).
+La 1.3 está instalada en el teléfono de Den. El 24-12-2026 quedó probado ahí el aviso de las ediciones Atmos. Con la 1.2, el 08-12-2026: descarga de TIDAL, portadas de TIDAL y Qobuz, validación de calidad, importar directo, avance con porcentaje, cancelar, desde cero, vaciar e importar todo.
 
 ## Límites conocidos
 - **Qobuz no se puede cortar a la mitad.** Al cancelar, el cupo se libera de inmediato, pero la descarga termina por detrás y se descarta. TIDAL se detiene en la pista siguiente.
-- **No descarga Dolby Atmos.** La app pide estéreo sin pérdida. Una edición solo Atmos de TIDAL llega en estéreo de menor calidad, y la 1.2 podía darla por «idéntica al origen»; desde la 1.3 queda en «Para revisar». El soporte Atmos de `tidaler` (`download_dolby_atmos`) está apagado: cambia la sesión a las credenciales de otro cliente y usa `login_token()`, que puede borrar el token.
+- **No descarga Dolby Atmos.** La app pide estéreo sin pérdida. Una edición solo Atmos de TIDAL llega en estéreo (el álbum que probó Den, en FLAC de 24/48, sin pérdida), y la 1.2 podía darla por «idéntica al origen»; desde la 1.3 queda en «Para revisar». El soporte Atmos de `tidaler` (`download_dolby_atmos`) está apagado: cambia la sesión a las credenciales de otro cliente y usa `login_token()`, que puede borrar el token.
 - **La calidad solo se compara en álbumes y canciones.** Con playlists, artistas o mixes, o si falla la consulta al servicio, la app dice que no se pudo comparar y, con «Importar directo» activado, importa igual.
 - **En TIDAL se comparan hasta 80 pistas por enlace;** el resto queda sin referencia.
 - **Si falta la portada y no hay imagen en la carpeta, solo se puede bajar en Qobuz.** En TIDAL, la app avisa «canción(es) sin portada».
 - **No hay pruebas automáticas de la app (Kotlin).** Las únicas pruebas son `tools/prueba_portadas.py` y `tools/prueba_atmos.py`, para `motor.py`.
+- **El encabezado queda debajo de la barra de estado** en el teléfono de Den: la app apunta a Android 15 (targetSdk 35), que dibuja hasta el borde, y `MainActivity.kt` usa un margen fijo.
 
 ## Decisiones de Den
 - 02-12-2026: cada descarga pasa directo a la Biblioteca si su calidad coincide con la del origen; revisarla antes en el Separador queda como opción en Ajustes.
