@@ -8,6 +8,6 @@
 - **Después:** pasar lo probado a «Probado» en `docs/notas/NOTAS-1.3.md` y en el release.
 
 ## Pendientes
-- Adjuntar las APK a los releases: la 1.3 (la del chat), la 1.1 y la 1.2 (en `salida/` del PC Denchino). De la 1.0 no hay APK.
+- Adjuntar `DescargadorHiFi-1.3.apk` (la del chat) al release v1.3, ya publicado. La 1.1 y la 1.2 ya tienen su APK (huellas comprobadas); de la 1.0 no hay.
 - Para compilar en el PC Denchino falta el JDK 17 (`winget install EclipseAdoptium.Temurin.17.JDK`): estaba en `C:\CastHiFi`, que ya no existe. `compilar.py` ahora revisa la versión de Java.
 - La sesión web de Claude no puede crear releases ni subir etiquetas (error 403): se hacen en el navegador, donde no puede elegir archivos del PC. Sí puede compilar, con el Android SDK (Den aceptó la licencia el 24-12-2026).
