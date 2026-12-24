@@ -7,4 +7,7 @@
 
 ## Hecho el 24-12-2026 (solo documentación, la app no cambió)
 - README, CONTEXTO, CLAUDE.md y notas al día con la 1.2.
-- Releases v1.0, v1.1 y v1.2 en GitHub. La 1.1 y la 1.2 llevan su APK; de la 1.0 no se encontró una APK en `salida/`.
+
+## Pendiente: crear los releases en GitHub
+- No existe ninguno todavía; las etiquetas v1.0, v1.1 y v1.2 sí. La sesión web de Claude no tiene permiso para crearlos (error 403).
+- Texto de cada uno: `docs/notas/NOTAS-X.Y.md`. APK: `salida/DescargadorHiFi-1.1.apk` y `-1.2.apk` del PC; el 24-12-2026 se comprobó que versión, firma y `motor.py` coinciden con su etiqueta. De la 1.0 no hay APK en `salida/`.
