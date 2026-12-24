@@ -25,7 +25,9 @@ Se vio en el código, con respuestas de TIDAL simuladas; falta confirmarlo con l
 
 ## Probado
 - `python tools/prueba_atmos.py` y `python tools/prueba_portadas.py`, sin red.
+- La APK compila (24-12-2026, en la sesión web de Claude). Misma firma, permisos y librerías nativas que la 1.2, y su `motor.py` es el de `main`.
 
 ## No probado
-- Compilar la APK con el cambio de `Cola.kt`.
+- Instalarla en el teléfono.
+- Una descarga sin calidad informada, en el teléfono.
 - En el teléfono, con un álbum Atmos real de TIDAL.
