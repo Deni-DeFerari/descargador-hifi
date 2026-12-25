@@ -9,5 +9,6 @@
 - **Después:** pasar lo probado a «Probado» en las notas y en el release.
 
 ## Pendientes
+- GitHub compila `main` desde el 25-12-2026 (`.github/workflows/compilar.yml`).
 - La rama `dolby-atmos` la pidió Den el 24-12-2026 como copia de `main`, para sus propios experimentos. El 25-12-2026 recibió la 1.4 (PR #1). No se integra a `main` sin preguntarle.
 - Para compilar en el PC Denchino falta el JDK 17 (`winget install EclipseAdoptium.Temurin.17.JDK`): estaba en `C:\CastHiFi`, que ya no existe.
