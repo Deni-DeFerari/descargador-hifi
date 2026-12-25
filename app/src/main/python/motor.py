@@ -870,39 +870,51 @@ class _RegistroTidal:
         e = sys.exc_info()[1]
         self._anotar(f"✗ {valor}" + (f" {_causa(e)}" if e is not None else ""))
 
-
-, archivos, fallo_4005
-        except Exception as e:
-            return False, f"tidal-dl-ng atmos: {e}", [], True
-
-    def _intento_flac_full():
-        """Intento 4: FLAC máxima calidad (sin Atmos)."""
+def _resolver_cli(candidatos):
+    """Localiza el objeto CLI (Typer/Click) entre posibles rutas de módulo."""
+    for mod_nombre, attr in candidatos:
         try:
-            tidal = _sesion_tidal()
-            settings = Settings()
-            settings.set_option("download_dolby_atmos", "False")
-            settings.set_option("quality_audio", "HI_RES_LOSSLESS")
-            settings.save()
-            handling = HandlingApp()
-            registro = _RegistroTidal()
-            dl = Download(
-                tidal_obj=tidal,
-                skip_existing=False,
-                path_base=carpeta,
-                fn_logger=registro,
-                progress=Progress(auto_refresh=False),
-                progress_overall=Progress(auto_refresh=False),
-                event_abort=abortar,
-                event_run=handling.event_run,
-            )
-            cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
-            texto = "\n".join(registro.lineas)
-            archivos = list(_archivos_audio(carpeta))
-            return True, texto, archivos, False
-        except Exception as e:
-            return False, f"FLAC fallback: {e}", [], True
+            mod = importlib.import_module(mod_nombre)
+            obj = getattr(mod, attr, None)
+            if callable(obj):
+                return obj
+        except ImportError:
+            continue
+    return None
 
-def _descargar_tidal(url, carpeta, abortar):
+
+def _sincronizar_tokens_externos():
+    """Inyecta el token Device Flow guardado en token_motor.json hacia ~/.tiddl y tidal-wave."""
+    d = _leer_token_tidal()
+    if not d or not d.get("access_token"):
+        return
+
+    home = os.environ["HOME"]
+    expira = int(d.get("expiry_time") or (time.time() + 3600))
+
+    dir_tiddl = os.path.join(home, ".tiddl")
+    os.makedirs(dir_tiddl, exist_ok=True)
+    with open(os.path.join(dir_tiddl, "auth.json"), "w", encoding="utf-8") as f:
+        json.dump({
+            "token": d["access_token"],
+            "refresh_token": d.get("refresh_token") or "",
+            "expires": expira,
+            "client_id": TV_CLIENT_ID,
+        }, f)
+
+    dir_tw = os.path.join(home, ".config", "tidal-wave")
+    os.makedirs(dir_tw, exist_ok=True)
+    with open(os.path.join(dir_tw, "session.json"), "w", encoding="utf-8") as f:
+        json.dump({
+            "token_type": d.get("token_type") or "Bearer",
+            "access_token": d["access_token"],
+            "refresh_token": d.get("refresh_token") or "",
+            "expires_in": max(60, expira - int(time.time())),
+            "client_id": TV_CLIENT_ID,
+        }, f)
+
+
+def _descargar_tidal(id_trabajo, url, carpeta, abortar):
     from types import SimpleNamespace
     from rich.progress import Progress
     from tidaler import cli
@@ -910,31 +922,80 @@ def _descargar_tidal(url, carpeta, abortar):
     from tidaler.constants import CTX_TIDAL
     from tidaler.download import Download
 
+    if _RUTA_FFMPEG:
+        _entorno_ffmpeg(_RUTA_FFMPEG)
+    _sincronizar_tokens_externos()
+
     def _intento_tiddl_atmos():
-        """Intento 1: tiddl con perfil de dispositivo (Atmos)."""
+        """Intento 1: tiddl ejecutado in-process forzando Dolby Atmos."""
         try:
-            from tiddl import TidalApi, Config
-            config = Config()
-            api = TidalApi(config["token"], config["user"]["user_id"], config["user"]["country_code"])
-            # tiddl descarga en su propio formato; se usa su CLI o API interna
-            # Por simplicidad, se invoca el comando de descarga de tiddl
-            from tiddl.cli.commands.download import download_callback
-            # ... (implementación específica de tiddl)
-            return True, "", list(_archivos_audio(carpeta)), False
+            tiddl_app = _resolver_cli([
+                ("tiddl.cli", "app"),
+                ("tiddl.cli.app", "app"),
+                ("tiddl.__main__", "app"),
+                ("tiddl.main", "app"),
+            ])
+            if tiddl_app is None:
+                return False, "tiddl atmos: módulo CLI no encontrado en este entorno", [], True
+
+            for flag_ruta in ("-p", "-o"):
+                shutil.rmtree(carpeta, ignore_errors=True)
+                os.makedirs(carpeta, exist_ok=True)
+                try:
+                    tiddl_app(
+                        args=["download", "-q", "max", "-da", "only", flag_ruta, str(carpeta), "url", url],
+                        prog_name="tiddl",
+                        standalone_mode=False,
+                    )
+                    break
+                except SystemExit as e:
+                    if e.code in (0, None):
+                        break
+                    if flag_ruta == "-p":
+                        continue
+                    return False, f"tiddl atmos salió con código {e.code}", [], True
+                except Exception as e:
+                    if flag_ruta == "-p" and ("no such option" in str(e).lower() or "unrecognized" in str(e).lower()):
+                        continue
+                    raise
+
+            archivos = list(_archivos_audio(carpeta))
+            if not archivos:
+                return False, "tiddl atmos: sin archivos Atmos descargados", [], True
+            return True, "", archivos, False
         except Exception as e:
             return False, f"tiddl atmos: {e}", [], True
 
     def _intento_tidal_wave_atmos():
-        """Intento 2: tidal-wave (Atmos)."""
+        """Intento 2: tidal-wave ejecutado in-process forzando Dolby Atmos."""
         try:
-            # tidal-wave se usa como módulo
-            from tidal_wave import download as tw_download
-            # ... (implementación específica)
-            return True, "", list(_archivos_audio(carpeta)), False
+            tw_app = _resolver_cli([
+                ("tidal_wave.main", "app"),
+                ("tidal_wave.cli", "app"),
+                ("tidal_wave.__main__", "app"),
+                ("tidal_wave", "app"),
+            ])
+            if tw_app is None:
+                return False, "tidal-wave atmos: módulo CLI no encontrado en este entorno", [], True
+
+            try:
+                tw_app(
+                    args=["--audio-format", "Atmos", "--loglevel", "ERROR", url, str(carpeta)],
+                    prog_name="tidal-wave",
+                    standalone_mode=False,
+                )
+            except SystemExit as e:
+                if e.code not in (0, None):
+                    return False, f"tidal-wave atmos salió con código {e.code}", [], True
+
+            archivos = list(_archivos_audio(carpeta))
+            if not archivos:
+                return False, "tidal-wave atmos: sin archivos Atmos descargados", [], True
+            return True, "", archivos, False
         except Exception as e:
             return False, f"tidal-wave atmos: {e}", [], True
 
-     def _intento_tidal_dl_ng_atmos():
+    def _intento_tidal_dl_ng_atmos():
         """Intento 3: tidal-dl-ng con switch_to_atmos_session."""
         try:
             tidal = _sesion_tidal()
@@ -964,7 +1025,7 @@ def _descargar_tidal(url, carpeta, abortar):
         except Exception as e:
             return False, f"tidal-dl-ng atmos: {e}", [], True
 
-      def _intento_flac_full():
+    def _intento_flac_full():
         """Intento 4: FLAC máxima calidad (sin Atmos)."""
         try:
             tidal = _sesion_tidal()
@@ -1015,7 +1076,8 @@ def _descargar_tidal(url, carpeta, abortar):
 
     if errores_intentos:
         print("\n".join(errores_intentos))
-    return False 
+    return False
+
 
 def _descargar_qobuz(id_trabajo, url):
     _preparar_qobuz()
