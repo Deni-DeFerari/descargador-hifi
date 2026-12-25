@@ -21,6 +21,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -87,7 +88,7 @@ class MainActivity : Activity() {
 
         val raiz = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(22), dp(18), dp(28))
+            setPadding(dp(18), dp(14), dp(18), dp(28))
         }
 
         // Encabezado: ícono, nombre y ajustes
@@ -155,6 +156,18 @@ class MainActivity : Activity() {
             setBackgroundColor(FONDO)
             isFillViewport = true
             addView(raiz)
+            // 1.4: desde Android 15 la app se dibuja también detrás de las barras del sistema (targetSdk 35): sin este margen,
+            // el encabezado quedaba bajo la barra de estado. Antes de Android 15 estos valores llegan en 0. Incluye el teclado.
+            setOnApplyWindowInsetsListener { v, i ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val m = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                    v.setPadding(m.left, m.top, m.right, m.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
+                }
+                i
+            }
         })
         recibirCompartido(intent)
         dibujar()

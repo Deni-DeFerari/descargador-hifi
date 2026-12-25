@@ -1,12 +1,13 @@
 # En curso
 
-Última actualización: 24-12-2026. Versión: **1.3** (versionCode 4), etiqueta y release v1.3 con su APK. Instalada en el teléfono de Den el 24-12-2026.
+Última actualización: 24-12-2026. Versión en `main`: **1.4** (versionCode 5). En el teléfono de Den, lo último confirmado es la **1.3**.
 
-## Nada en curso. Pendientes
-- **Propuesta para la 1.4, falta que Den la apruebe:**
-  - bajar el encabezado: queda debajo de la barra de estado (`MainActivity.kt` usa un margen fijo; hay que sumar el alto de las barras del sistema);
-  - suavizar el aviso Atmos: hoy sale en rojo y manda a buscar la edición estéreo, aunque lo que llega puede ser FLAC de 24/48 sin pérdida.
-- Sin probar en el teléfono: una descarga sin calidad informada (1.3).
-- El comentario de `_validar` en `motor.py` habla de una mezcla «reducida»; no es así (llegó en 24/48). Corregirlo en la próxima versión.
+## En curso: probar la 1.4 en el teléfono
+- **Hecho:** compilada en la sesión web de Claude, que le envió la APK a Den en el chat. SHA-256: `774756d5d611deee2015722f0173121ae12112b117dda5ddbe69d1691ffea607`. Notas en `docs/notas/NOTAS-1.4.md`.
+- **Le toca a Den:** instalarla encima de la 1.3 y revisar que el encabezado se vea completo, que un álbum normal se descargue e importe solo, y que https://tidal.com/album/532465744 quede en «Para revisar» con el aviso en ámbar.
+- **Falta en GitHub:** la etiqueta y el release v1.4, con la APK. Créalos en el navegador sobre el commit «Descargador HiFi 1.4» (la sesión web no puede por la API, error 403, y el navegador del PC no estaba disponible).
+- **Después:** pasar lo probado a «Probado» en las notas y en el release.
+
+## Pendientes
+- La rama `dolby-atmos` la pidió Den el 24-12-2026 como copia de `main` en la 1.3, para sus propios experimentos. No tiene la 1.4. No se integra a `main` sin preguntarle.
 - Para compilar en el PC Denchino falta el JDK 17 (`winget install EclipseAdoptium.Temurin.17.JDK`): estaba en `C:\CastHiFi`, que ya no existe.
-- La sesión web de Claude no puede crear releases ni subir etiquetas (error 403): se hacen en el navegador, donde no puede elegir archivos del PC. Sí puede compilar, con el Android SDK (Den aceptó la licencia el 24-12-2026).

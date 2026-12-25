@@ -45,7 +45,16 @@ def main():
         assert motor._validar("tidal", "u", aac, origen(True, bits=0))["estado"] == "menor"
         # 1c. y en FLAC, que es el caso de Den (24-12-2026)
         v = motor._validar("tidal", "u", flac, origen(True))
-        assert v["estado"] == "menor" and "FLAC" in v["resumen"], v
+        assert v["estado"] == "sin_comparar" and "16/44.1" in v["resumen"] and "✖" not in v["resumen"], v
+        # 1d. si además faltan pistas, eso es lo que importa
+        v = motor._validar("tidal", "u", flac[:1], origen(True))
+        assert v["estado"] == "menor" and "Faltan 1 de 2" in v["resumen"], v
+        # 1e. un álbum que existe en estéreo Y en Atmos se valida como cualquier otro
+        mixta = lambda n: SimpleNamespace(volume_num=1, track_num=n, name=f"Pista {n}", audio_modes=["STEREO", "DOLBY_ATMOS"],  # noqa: E731
+                                          get_stream=lambda: SimpleNamespace(bit_depth=16, sample_rate=44100, audio_quality="LOSSLESS"))
+        motor._pistas_tidal = lambda url: ([mixta(1), mixta(2)], {})
+        v = motor._validar("tidal", "u", flac, motor._origen_tidal("u", True))
+        assert v["estado"] == "igual", v
         # 2. Lo que no cambia: estéreo de una pista que no es Atmos y audio Atmos real
         assert motor._validar("tidal", "u", aac, origen(False))["estado"] == "igual"
         assert motor._validar("tidal", "u", eac3, origen(True, 16, 48000))["estado"] == "igual"
@@ -87,7 +96,7 @@ def main():
         except RuntimeError:
             reg.exception("Skipping 'X'.")
         assert reg.lineas == ["✗ Skipping 'X'. TIDAL respondió 401/4005: Asset is not ready"], reg.lineas
-        print("OK: Atmos que llega en estéreo (FLAC o AAC) queda para revisar, el Atmos real y el estéreo no cambian, sin calidad informada no se da por idéntica, y los errores llegan con su causa")
+        print("OK: solo Atmos que llega en estéreo queda para revisar (AAC como menor, FLAC como aviso), los álbumes mixtos se validan normal, el Atmos real y el estéreo no cambian, sin calidad informada no se da por idéntica, y los errores llegan con su causa")
     finally:
         shutil.rmtree(raiz, ignore_errors=True)
 
