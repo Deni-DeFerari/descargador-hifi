@@ -22,6 +22,29 @@ def flac(ruta, bits, hz, n=1):
     return ruta
 
 
+def eac3(ruta, n=1):
+    """Crea un E-AC-3 (Dolby Atmos). Si el ffmpeg del PC no lo mete en MP4, cae a .eac3 crudo."""
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    base = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=0.3:sample_rate=48000",
+            "-ac", "2", "-c:a", "eac3", "-b:a", "256k"]
+    try:
+        subprocess.run(base + [ruta], check=True)
+    except subprocess.CalledProcessError:
+        ruta = os.path.splitext(ruta)[0] + ".eac3"
+        subprocess.run(base + ["-f", "eac3", ruta], check=True)
+        return ruta
+    from mutagen.mp4 import MP4
+    a = MP4(ruta)
+    a["trkn"] = [(n, 0)]
+    a["\xa9nam"] = [f"P{n}"]
+    a["\xa9alb"] = ["Disco"]
+    a["\xa9ART"] = ["Artista"]
+    a["aART"] = ["Artista"]
+    a["\xa9day"] = ["2020"]
+    a.save()
+    return ruta
+
+
 def preparar(raiz):
     motor.RUTA_MUSICA = os.path.join(raiz, "DescargasHiFi")
     motor.RUTA_PENDIENTES = os.path.join(motor.RUTA_MUSICA, "pendientes")
@@ -89,9 +112,19 @@ def cancelar_al_validar(raiz):
     assert not r["ok"] and not os.path.exists(motor._ficha("e")), "quedó la ficha de una descarga cancelada"
 
 
+def atmos_activo(raiz):
+    origen = dict(total=1, pistas=[dict(disco=1, pista=1, titulo="P1", bits=24, hz=96000, atmos=True)])
+    a = eac3(os.path.join(motor._carpeta_trabajo("f"), "Artista", "Disco", "01. P1.m4a"))
+    assert motor._es_atmos(a), "no se detectó E-AC-3/AC-4 como Atmos"
+    assert motor._validar("tidal", URL, [a], origen)["estado"] == "igual"
+    b = flac(os.path.join(motor._carpeta_trabajo("g"), "Artista", "Disco", "01. P1.flac"), 24, 96000)
+    v = motor._validar("tidal", URL, [b], origen)
+    assert v["estado"] == "sin_comparar", v
+
+
 def main():
     fallas = 0
-    for f in (sin_validar, mejor_que_la_biblioteca, sin_datos_de_sesion, corte_al_guardar, cancelar_al_validar):
+    for f in (sin_validar, mejor_que_la_biblioteca, sin_datos_de_sesion, corte_al_guardar, cancelar_al_validar, atmos_activo):
         raiz, origen = tempfile.mkdtemp(prefix="motor_"), motor._origen
         try:
             preparar(raiz); f(raiz); print("OK   ", f.__name__)
