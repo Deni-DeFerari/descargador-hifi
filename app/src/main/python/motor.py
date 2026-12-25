@@ -1115,12 +1115,13 @@ def descargar(id_trabajo, url):
     _fase(id_trabajo, fase="Descargando", total=(origen or {}).get("total", 0))
     if _cancelado(id_trabajo):
         return _json(ok=False, cancelado=True, mensaje="Cancelada.")
-
+      
     if servicio == "tidal":
-        ok, texto = _capturar(lambda: _descargar_tidal(url, carpeta, abortar))
+        ok, texto = _capturar(lambda: _descargar_tidal(id_trabajo, url, carpeta, abortar))
     else:
         ok, texto = _capturar(lambda: _descargar_qobuz(id_trabajo, url))
     texto = _limpiar(texto)
+
 
     if _cancelado(id_trabajo):
         descartar(id_trabajo)
