@@ -40,7 +40,8 @@ _RUTA_FFMPEG = ""
 
 
 def _asegurar_aes():
-    import sys, types
+    import sys
+    import types
     try:
         from Crypto.Cipher import AES  # noqa: F401
         from Crypto.Util import Counter  # noqa: F401
@@ -888,20 +889,21 @@ def _resolver_cli(candidatos):
 
 
 def _parchear_dataclass_wizard():
-    """Inyecta Pattern en dataclass_wizard si falta (tidal-wave lo importa pero dataclass-wizard 1.0 lo quitó)."""
+    """Inyecta Pattern en dataclass_wizard y sus submódulos si falta (tidal-wave lo importa)."""
     try:
-        import dataclass_wizard
+        import dataclass_wizard as dw
     except Exception:
         return
-    if not hasattr(dataclass_wizard, "Pattern"):
+    if not hasattr(dw, "Pattern"):
         with contextlib.suppress(Exception):
-            dataclass_wizard.Pattern = re.Pattern
+            dw.Pattern = re.Pattern
     with contextlib.suppress(Exception):
-        for _, nombre, _ in pkgutil.iter_modules(dataclass_wizard.__path__):
+        path = getattr(dw, "__path__", [])
+        for info in pkgutil.walk_packages(path, prefix="dataclass_wizard."):
             try:
-                mod = importlib.import_module(f"dataclass_wizard.{nombre}")
+                mod = importlib.import_module(info.name)
                 if mod is not None and not hasattr(mod, "Pattern"):
-                    mod.Pattern = getattr(dataclass_wizard, "Pattern", re.Pattern)
+                    mod.Pattern = getattr(dw, "Pattern", re.Pattern)
             except Exception:
                 pass
 
@@ -1015,7 +1017,7 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar, origen=None):
 
             try:
                 tw_app(
-                    args=["--audio-format", "atmos", "--output-dir", str(carpeta), "--log-level", "ERROR", url],
+                    args=["-f", "atmos", "-o", str(carpeta), url],
                     prog_name="tidal-wave",
                     standalone_mode=False,
                 )
@@ -1093,14 +1095,14 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar, origen=None):
 
     # --- Secuencia de intentos ---
     intentos = [
-        ("tiddl (Atmos)", _intento_tiddl_atmos, exigir_atmos),
-        ("tidal-wave (Atmos)", _intento_tidal_wave_atmos, exigir_atmos),
-        ("tidal-dl-ng (Atmos)", _intento_tidal_dl_ng_atmos, exigir_atmos),
-        ("FLAC Hi-Res", _intento_flac_full, False),
+        ("tiddl (Atmos)", _intento_tiddl_atmos),
+        ("tidal-wave (Atmos)", _intento_tidal_wave_atmos),
+        ("tidal-dl-ng (Atmos)", _intento_tidal_dl_ng_atmos),
+        ("FLAC Hi-Res", _intento_flac_full),
     ]
 
     errores_intentos = []
-    for nombre, funcion, exigir in intentos:
+    for nombre, funcion in intentos:
         if _cancelado(id_trabajo):
             return False
         shutil.rmtree(carpeta, ignore_errors=True)
