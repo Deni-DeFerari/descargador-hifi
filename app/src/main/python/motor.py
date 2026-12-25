@@ -4,6 +4,7 @@ Usa 3 módulos distintos para intentar Dolby Atmos y 1 para FLAC Hi-Res de fallb
 """
 import collections
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -34,6 +35,7 @@ if not os.environ.get("HOME"):
 
 RUTA_TOKEN_TIDAL = os.path.join(os.environ["HOME"], ".config", "tidaler", "token_motor.json")
 TV_CLIENT_ID = "4N3n6Q1x95LL5K7p"
+_RUTA_FFMPEG = ""
 
 
 def _asegurar_aes():
@@ -166,11 +168,19 @@ def _json(**datos):
 
 
 def _entorno_ffmpeg(ruta_ffmpeg):
+    global _RUTA_FFMPEG
+    if not ruta_ffmpeg:
+        return
+    _RUTA_FFMPEG = ruta_ffmpeg
     carpeta = os.path.dirname(ruta_ffmpeg)
-    actual = os.environ.get("LD_LIBRARY_PATH", "")
-    if carpeta not in actual.split(":"):
-        os.environ["LD_LIBRARY_PATH"] = carpeta + (":" + actual if actual else "")
-
+    actual_ld = os.environ.get("LD_LIBRARY_PATH", "")
+    if carpeta not in actual_ld.split(":"):
+        os.environ["LD_LIBRARY_PATH"] = carpeta + (":" + actual_ld if actual_ld else "")
+    actual_path = os.environ.get("PATH", "")
+    if carpeta not in actual_path.split(":"):
+        os.environ["PATH"] = carpeta + (":" + actual_path if actual_path else "")
+    os.environ["FFMPEG_BINARY"] = ruta_ffmpeg
+    os.environ["IMAGEIO_FFMPEG_EXE"] = ruta_ffmpeg
 
 def probar_ffmpeg(ruta_ffmpeg):
     if not os.path.isfile(ruta_ffmpeg):
@@ -861,6 +871,37 @@ class _RegistroTidal:
         self._anotar(f"✗ {valor}" + (f" {_causa(e)}" if e is not None else ""))
 
 
+, archivos, fallo_4005
+        except Exception as e:
+            return False, f"tidal-dl-ng atmos: {e}", [], True
+
+    def _intento_flac_full():
+        """Intento 4: FLAC máxima calidad (sin Atmos)."""
+        try:
+            tidal = _sesion_tidal()
+            settings = Settings()
+            settings.set_option("download_dolby_atmos", "False")
+            settings.set_option("quality_audio", "HI_RES_LOSSLESS")
+            settings.save()
+            handling = HandlingApp()
+            registro = _RegistroTidal()
+            dl = Download(
+                tidal_obj=tidal,
+                skip_existing=False,
+                path_base=carpeta,
+                fn_logger=registro,
+                progress=Progress(auto_refresh=False),
+                progress_overall=Progress(auto_refresh=False),
+                event_abort=abortar,
+                event_run=handling.event_run,
+            )
+            cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
+            texto = "\n".join(registro.lineas)
+            archivos = list(_archivos_audio(carpeta))
+            return True, texto, archivos, False
+        except Exception as e:
+            return False, f"FLAC fallback: {e}", [], True
+
 def _descargar_tidal(url, carpeta, abortar):
     from types import SimpleNamespace
     from rich.progress import Progress
@@ -893,7 +934,7 @@ def _descargar_tidal(url, carpeta, abortar):
         except Exception as e:
             return False, f"tidal-wave atmos: {e}", [], True
 
-    def _intento_tidal_dl_ng_atmos():
+     def _intento_tidal_dl_ng_atmos():
         """Intento 3: tidal-dl-ng con switch_to_atmos_session."""
         try:
             tidal = _sesion_tidal()
@@ -923,7 +964,7 @@ def _descargar_tidal(url, carpeta, abortar):
         except Exception as e:
             return False, f"tidal-dl-ng atmos: {e}", [], True
 
-    def _intento_flac_full():
+      def _intento_flac_full():
         """Intento 4: FLAC máxima calidad (sin Atmos)."""
         try:
             tidal = _sesion_tidal()
@@ -958,6 +999,7 @@ def _descargar_tidal(url, carpeta, abortar):
         ("FLAC Hi-Res", _intento_flac_full),
     ]
 
+    errores_intentos = []
     for nombre, funcion in intentos:
         if _cancelado(id_trabajo):
             return False
@@ -968,9 +1010,12 @@ def _descargar_tidal(url, carpeta, abortar):
             if texto:
                 print(f"[{nombre}] {texto}")
             return ok
+        if texto:
+            errores_intentos.append(f"[{nombre}] {texto}")
 
-    return False
-
+    if errores_intentos:
+        print("\n".join(errores_intentos))
+    return False 
 
 def _descargar_qobuz(id_trabajo, url):
     _preparar_qobuz()
