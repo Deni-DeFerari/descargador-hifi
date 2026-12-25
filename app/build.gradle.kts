@@ -12,8 +12,8 @@ android {
         applicationId = "cl.den.descargadorhifi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4-atmos"
+        versionCode = 8
+        versionName = "1.4-atmos-2"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -68,15 +68,18 @@ chaquopy {
             install("pyaes")
             install("requests")
             install("mutagen")
+            // Wheel local de msgpack (sin C) que exige tidal-wave para no compilar en Android
+            install("libs/msgpack-1.2.4-py3-none-any.whl")
 
             // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.2 no fija versiones y convive con tidaler.
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
 
             // Motores extra para la secuencia Atmos:
-            // 1.º tiddl, 2.º tidal-wave, 3.º tidaler (ya instalado arriba) y 4.º FLAC Hi-Res con tidaler.
-            install("tiddl")
-            install("dataclass-wizard")
+            // 1.º tiddl 2.8.0 (CLI en cli), 2.º tidal-wave, 3.º tidaler (ya instalado arriba) y 4.º FLAC Hi-Res con tidaler.
+            install("tiddl==2.8.0")
+            // dataclass-wizard 1.0.0 es la que exige tidal-wave; el código parchea Pattern en tiempo de ejecución
+            install("dataclass-wizard==1.0.0")
             install("tidal-wave")
         }
     }
