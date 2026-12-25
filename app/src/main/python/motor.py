@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import os
+import pkgutil
 import re
 import shutil
 import subprocess
@@ -886,6 +887,25 @@ def _resolver_cli(candidatos):
     return None
 
 
+def _parchear_dataclass_wizard():
+    """Inyecta Pattern en dataclass_wizard si falta (tidal-wave lo importa pero dataclass-wizard 1.0 lo quitó)."""
+    try:
+        import dataclass_wizard
+    except Exception:
+        return
+    if not hasattr(dataclass_wizard, "Pattern"):
+        with contextlib.suppress(Exception):
+            dataclass_wizard.Pattern = re.Pattern
+    with contextlib.suppress(Exception):
+        for _, nombre, _ in pkgutil.iter_modules(dataclass_wizard.__path__):
+            try:
+                mod = importlib.import_module(f"dataclass_wizard.{nombre}")
+                if mod is not None and not hasattr(mod, "Pattern"):
+                    mod.Pattern = getattr(dataclass_wizard, "Pattern", re.Pattern)
+            except Exception:
+                pass
+
+
 def _sincronizar_tokens_externos():
     """Inyecta el token Device Flow guardado en token_motor.json hacia ~/.tiddl y tidal-wave."""
     d = _leer_token_tidal()
@@ -912,12 +932,19 @@ def _sincronizar_tokens_externos():
             "token_type": d.get("token_type") or "Bearer",
             "access_token": d["access_token"],
             "refresh_token": d.get("refresh_token") or "",
-            "expires_in": max(60, expira - int(time.time())),
-            "client_id": TV_CLIENT_ID,
+            "expiry_time": expira,
         }, f)
 
 
-def _descargar_tidal(id_trabajo, url, carpeta, abortar):
+def _archivos_validos(archivos, exigir_atmos):
+    if not archivos:
+        return False
+    if not exigir_atmos:
+        return True
+    return any(_es_atmos(a) for a in archivos)
+
+
+def _descargar_tidal(id_trabajo, url, carpeta, abortar, origen=None):
     from types import SimpleNamespace
     from rich.progress import Progress
     from tidaler import cli
@@ -927,27 +954,30 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
 
     if _RUTA_FFMPEG:
         _entorno_ffmpeg(_RUTA_FFMPEG)
+    _parchear_dataclass_wizard()
     _sincronizar_tokens_externos()
+
+    exigir_atmos = bool(origen and any(p.get("atmos") or p.get("tiene_atmos") for p in origen.get("pistas", [])))
 
     def _intento_tiddl_atmos():
         """Intento 1: tiddl ejecutado in-process forzando Dolby Atmos."""
         try:
             tiddl_app = _resolver_cli([
                 ("tiddl.cli", ("cli", "app")),
-                ("tiddl.cli.app", ("app", "cli")),
                 ("tiddl.cli.cli", ("cli", "app")),
+                ("tiddl.cli.app", ("app", "cli")),
                 ("tiddl.__main__", ("app", "cli")),
                 ("tiddl.main", ("app", "cli")),
             ])
             if tiddl_app is None:
-                return False, "tiddl atmos: módulo CLI no encontrado (se buscó app/cli)", [], True
+                return False, "tiddl atmos: módulo CLI no encontrado (se buscó cli/app)", [], True
 
             for flag_ruta in ("-p", "-o"):
                 shutil.rmtree(carpeta, ignore_errors=True)
                 os.makedirs(carpeta, exist_ok=True)
                 try:
                     tiddl_app(
-                        args=["download", "-q", "max", "-da", "only", flag_ruta, str(carpeta), "url", url],
+                        args=["download", "-q", "max", "-da", "only", flag_ruta, str(carpeta), url],
                         prog_name="tiddl",
                         standalone_mode=False,
                     )
@@ -964,8 +994,8 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
                     raise
 
             archivos = list(_archivos_audio(carpeta))
-            if not archivos:
-                return False, "tiddl atmos: sin archivos Atmos descargados", [], True
+            if not _archivos_validos(archivos, exigir_atmos):
+                return False, "tiddl atmos: sin archivos Atmos válidos", archivos, True
             return True, "", archivos, False
         except Exception as e:
             return False, f"tiddl atmos: {e}", [], True
@@ -973,6 +1003,7 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
     def _intento_tidal_wave_atmos():
         """Intento 2: tidal-wave ejecutado in-process forzando Dolby Atmos."""
         try:
+            _parchear_dataclass_wizard()
             tw_app = _resolver_cli([
                 ("tidal_wave.main", ("app", "cli")),
                 ("tidal_wave.cli", ("app", "cli")),
@@ -980,11 +1011,11 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
                 ("tidal_wave", ("app", "cli")),
             ])
             if tw_app is None:
-                return False, "tidal-wave atmos: módulo CLI no encontrado o falló al importar (Pattern/dataclass-wizard)", [], True
+                return False, "tidal-wave atmos: módulo CLI no encontrado o falló al importar", [], True
 
             try:
                 tw_app(
-                    args=["--audio-format", "Atmos", "--loglevel", "ERROR", url, str(carpeta)],
+                    args=["--audio-format", "atmos", "--output-dir", str(carpeta), "--log-level", "ERROR", url],
                     prog_name="tidal-wave",
                     standalone_mode=False,
                 )
@@ -993,8 +1024,8 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
                     return False, f"tidal-wave atmos salió con código {e.code}", [], True
 
             archivos = list(_archivos_audio(carpeta))
-            if not archivos:
-                return False, "tidal-wave atmos: sin archivos Atmos descargados", [], True
+            if not _archivos_validos(archivos, exigir_atmos):
+                return False, "tidal-wave atmos: sin archivos Atmos válidos", archivos, True
             return True, "", archivos, False
         except Exception as e:
             return False, f"tidal-wave atmos: {e}", [], True
@@ -1025,7 +1056,9 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
             texto = "\n".join(registro.lineas)
             archivos = list(_archivos_audio(carpeta))
             fallo_4005 = "4005" in texto or "Asset is not ready" in texto
-            return True, texto, archivos, fallo_4005
+            if fallo_4005 or not _archivos_validos(archivos, exigir_atmos):
+                return False, texto or "tidal-dl-ng atmos: sin archivos Atmos válidos", archivos, True
+            return True, texto, archivos, False
         except Exception as e:
             return False, f"tidal-dl-ng atmos: {e}", [], True
 
@@ -1052,26 +1085,28 @@ def _descargar_tidal(id_trabajo, url, carpeta, abortar):
             cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
             texto = "\n".join(registro.lineas)
             archivos = list(_archivos_audio(carpeta))
+            if not archivos:
+                return False, texto or "FLAC fallback: sin archivos", [], True
             return True, texto, archivos, False
         except Exception as e:
             return False, f"FLAC fallback: {e}", [], True
 
     # --- Secuencia de intentos ---
     intentos = [
-        ("tiddl (Atmos)", _intento_tiddl_atmos),
-        ("tidal-wave (Atmos)", _intento_tidal_wave_atmos),
-        ("tidal-dl-ng (Atmos)", _intento_tidal_dl_ng_atmos),
-        ("FLAC Hi-Res", _intento_flac_full),
+        ("tiddl (Atmos)", _intento_tiddl_atmos, exigir_atmos),
+        ("tidal-wave (Atmos)", _intento_tidal_wave_atmos, exigir_atmos),
+        ("tidal-dl-ng (Atmos)", _intento_tidal_dl_ng_atmos, exigir_atmos),
+        ("FLAC Hi-Res", _intento_flac_full, False),
     ]
 
     errores_intentos = []
-    for nombre, funcion in intentos:
+    for nombre, funcion, exigir in intentos:
         if _cancelado(id_trabajo):
             return False
         shutil.rmtree(carpeta, ignore_errors=True)
         os.makedirs(carpeta, exist_ok=True)
-        ok, texto, archivos, fallo_4005 = funcion()
-        if archivos and not fallo_4005:
+        ok, texto, archivos, fallo = funcion()
+        if ok and archivos and not fallo:
             if texto:
                 print(f"[{nombre}] {texto}")
             return ok
@@ -1121,7 +1156,7 @@ def descargar(id_trabajo, url):
         return _json(ok=False, cancelado=True, mensaje="Cancelada.")
 
     if servicio == "tidal":
-        ok, texto = _capturar(lambda: _descargar_tidal(id_trabajo, url, carpeta, abortar))
+        ok, texto = _capturar(lambda: _descargar_tidal(id_trabajo, url, carpeta, abortar, origen))
     else:
         ok, texto = _capturar(lambda: _descargar_qobuz(id_trabajo, url))
     texto = _limpiar(texto)
