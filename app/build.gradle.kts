@@ -63,18 +63,21 @@ chaquopy {
             // pydantic 2.13.5 es la única versión que exige exactamente pydantic-core 2.46.5
             install("pydantic==2.13.5")
 
+            // Fijar cotas compatibles entre tidaler, tiddl y tidal-wave
+            install("rich>=13.7.0,<15")
+            install("typer>=0.12.0,<0.21")
+
             // pycryptodome no tiene versión para Android: se instala el wheel vacío y motor.py usa pyaes
             install("libs/pycryptodome-3.24.1-py3-none-any.whl")
             install("pyaes")
             install("requests")
             install("mutagen")
-            install("tiddl")
-            install("tidal-wave")
-            install("tidal-dl-ng==0.1.8")
 
-            // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.2 no fija versiones y convive con tidaler.
+            // Motores de descarga
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
+            install("tiddl>=3.4.1")
+            install("tidal-wave")
         }
     }
 }
