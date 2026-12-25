@@ -8,10 +8,10 @@
 - **Falta en GitHub:** la etiqueta y el release v1.4, con la APK. Créalos en el navegador sobre el commit «Descargador HiFi 1.4» (la sesión web no puede por la API, error 403, y el navegador del PC no estaba disponible).
 - **Después:** pasar lo probado a «Probado» en las notas y en el release.
 
-## En curso: 1.4-atmos en `main` (versionCode 6)
+## En curso: 1.4-atmos-2 en `main` (versionCode 8)
 - **Hecho (25-12-2026):** la compilación en GitHub fallaba porque `tidal-wave` pide `msgpack`, que solo se publica con código en C. Se agregó `app/libs/msgpack-1.2.4-py3-none-any.whl`, generado del código oficial de PyPI con `MSGPACK_PUREPYTHON=1 pip wheel` (Python puro), y se instala antes de `tidal-wave`.
 - **Probado:** las pruebas propias de msgpack con ese wheel (157 pasan). **No probado:** la app en el teléfono.
-- **`motor.py` (25-12-2026):** Den subió una versión nueva, que solo cambia cómo se buscan tiddl y tidal-wave. En el PC, los dos intentos siguen fallando y `motor.py` pasa al siguiente. Falta que Den decida si se quitan de la app.
+- **Cambios de Den (25-12-2026, 17:20):** subió otro `motor.py` y repuso la línea de msgpack en `app/build.gradle.kts`. GitHub compiló la APK (ejecución 51842648734). No probada en el teléfono.
 
 ## Pendientes
 - GitHub compila `main` desde el 25-12-2026 (`.github/workflows/compilar.yml`).
