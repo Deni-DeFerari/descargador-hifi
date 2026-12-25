@@ -6,7 +6,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [app/build.gradle.kts, .github/workflows/compilar.yml]
+    paths:
+      - app/build.gradle.kts
+      - .github/workflows/compilar.yml
+      - app/src/main/python/motor.py
+      - tools/prueba_motor.py
+      - tools/prueba_atmos.py
+      - tools/prueba_portadas.py
 permissions:
   contents: read
 concurrency:
