@@ -3,8 +3,8 @@
 En Chaquopy no hay un intérprete de Python ejecutable como subproceso, así que
 tidaler y qobuz-cli se llaman dentro del mismo proceso. Cada descarga es un
 "trabajo" que corre en su propio hilo (hasta 5 a la vez desde la app), se
-guarda en DescargasHiFi/pendientes/<id> y, cuando Den lo decide tras analizarlo
-en el Separador de Pistas, se importa a la Biblioteca y su carpeta se borra.
+guarda en DescargasHiFi/pendientes/<id>, se valida contra la calidad de origen y se
+importa a la Biblioteca (sola o cuando Den lo decide); después su carpeta se borra.
 """
 import collections
 import contextlib
@@ -158,10 +158,16 @@ _RUIDO = re.compile(r"Task was destroyed|Task exception was never retrieved|<Tas
                     r"client_session:|connector:|connections:|^\s*(Traceback|File \"|\^+$)")
 
 
+def _sin_claves(texto):
+    """Quita los parámetros de las direcciones (?sessionId=…, ?user_auth_token=…): los errores de red traen la dirección
+    completa y terminaban en la tarjeta y en la ficha .json, que está en el almacenamiento compartido."""
+    return re.sub(r"(https?://[^\s?'\"]+)\?[^\s'\"]+", r"\1", str(texto))
+
+
 def _limpiar(texto):
     """Quita los paneles dibujados por rich, el ruido interno de asyncio/aiohttp y las líneas vacías repetidas.
     Las líneas de error van primero para que se vean en la tarjeta."""
-    lineas = [" ".join(_BORDES.sub(" ", l).split()) for l in texto.splitlines()]
+    lineas = [" ".join(_BORDES.sub(" ", l).split()) for l in _sin_claves(texto).splitlines()]
     lineas = [l for l in lineas if not _RUIDO.search(l)]
     errores = [l for l in lineas if _ERROR.search(l) or "Error" in l or "error" in l]
     if errores:
@@ -418,6 +424,17 @@ def _ficha(id_trabajo):
     return os.path.join(RUTA_PENDIENTES, id_trabajo + ".json")
 
 
+def _guardar_ficha(id_trabajo, ficha):
+    """Escribe la ficha completa o no la toca. Escrita directo, si Android cerraba la app a la mitad quedaba ilegible y
+    listar_pendientes borraba el álbum al volver a abrir."""
+    temporal = _ficha(id_trabajo) + ".tmp"
+    with open(temporal, "w", encoding="utf-8") as f:
+        json.dump(ficha, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporal, _ficha(id_trabajo))
+
+
 def _preparar_pendientes():
     os.makedirs(RUTA_PENDIENTES, exist_ok=True)
     nomedia = os.path.join(RUTA_PENDIENTES, ".nomedia")  # los reproductores no indexan lo pendiente
@@ -575,8 +592,7 @@ def _solo_atmos(pista):
     return "DOLBY_ATMOS" in modos and "STEREO" not in modos
 
 
-AVISO_ATMOS = ("Este enlace es de la edición Dolby Atmos. La app descarga en estéreo sin pérdida y no pide Atmos a TIDAL: "
-               "usa el enlace de la edición estéreo del álbum.")
+AVISO_ATMOS = "Este enlace es de la edición Dolby Atmos; la app descarga su versión estéreo."
 
 
 def _origen_tidal(url, con_calidad):
@@ -606,7 +622,7 @@ def _origen(servicio, url, con_calidad=True):
     try:
         return _origen_qobuz(url) if servicio == "qobuz" else _origen_tidal(url, con_calidad)
     except Exception as e:
-        return dict(error=str(e))
+        return dict(error=_sin_claves(e))
 
 
 # ---------------------------------------------------------------- Validación de calidad
@@ -643,8 +659,7 @@ def _num(valor):
 def _validar(servicio, url, archivos, origen=None):
     """Compara cada archivo con la calidad que ofrece el servicio para esa pista.
     Devuelve dict(estado='igual'|'menor'|'sin_datos'|'sin_comparar', resumen, detalle). «sin_datos»: el enlace no se
-    puede comparar o falló la consulta. «sin_comparar» (1.3): se consultó, pero no se pudo comparar ninguna pista;
-    Cola.kt no la importa sola."""
+    puede comparar (playlist, artista o mix). «sin_comparar»: debía compararse y no se pudo; Cola.kt no la importa sola."""
     atmos = {(p["disco"], p["pista"]) for p in (origen or {}).get("pistas", []) if p.get("atmos")}
     if origen is None or (servicio == "tidal" and not any(p.get("bits") for p in origen.get("pistas", []))):
         origen = _origen(servicio, url, con_calidad=True)
@@ -658,20 +673,28 @@ def _validar(servicio, url, archivos, origen=None):
     formatos = collections.Counter(_formato(m["bits"], m["hz"]) for m in medidas)
     obtenido = ", ".join(f"{n}× {f}" if len(formatos) > 1 else f for f, n in formatos.most_common())
 
-    # Al pedir una pista solo Atmos en estéreo, TIDAL entrega una mezcla estéreo reducida, en FLAC (lo que vio Den el
-    # 24-12-2026) o en AAC, y el origen se consulta igual: al comparar bits y frecuencia parecía «idéntica al origen».
+    # Una pista que existe SOLO en Atmos llega en estéreo: en FLAC sin pérdida (24/48 en la prueba de Den, 24-12-2026) o en
+    # AAC, con pérdida. No es lo que ofrece el enlace, así que decide Den; pero solo el AAC es «menos calidad».
+    # Las que existen en estéreo Y en Atmos no entran aquí: se comparan como cualquier otra.
     estereo = [(m["nombre"], c) for m, a in zip(medidas, archivos)
                if (m["disco"], m["pista"]) in atmos and (c := _codec_estereo(a))]
     if estereo:
-        codecs = " y ".join(sorted({c for _, c in estereo}))
-        return dict(estado="menor", detalle="\n".join(f"{n}: {c} estéreo (origen Dolby Atmos)" for n, c in estereo[:30]),
-                    resumen=f"✖ {len(estereo)} de {len(medidas)} pista(s) llegaron en {codecs} estéreo ({obtenido}), no en Atmos. "
-                            f"{AVISO_ATMOS}")
+        aac = sum(c == "AAC" for _, c in estereo)
+        detalle = "\n".join(f"{n}: {c} estéreo (origen Dolby Atmos)" for n, c in estereo[:30])
+        if aac:
+            return dict(estado="menor", detalle=detalle,
+                        resumen=f"✖ {aac} de {len(medidas)} pista(s) llegaron en AAC, con pérdida. {AVISO_ATMOS}")
+        if len(medidas) >= (origen or {}).get("total", 0):      # si faltan pistas, lo dice la revisión de más abajo
+            return dict(estado="sin_comparar", detalle=detalle,
+                        resumen=f"⚠ {AVISO_ATMOS} Llegó sin pérdida ({obtenido}). Impórtala si te sirve.")
 
     if not origen or origen.get("error") or not origen.get("pistas"):
-        motivo = (origen or {}).get("error") or "este tipo de enlace (playlist, artista o mix) no se puede comparar"
-        return dict(estado="sin_datos", resumen=f"Descargado en {obtenido}. No se pudo comparar con el origen: {motivo}.",
-                    detalle="")
+        if origen is not None:      # se puede comparar, pero falló la consulta: que no se importe sola
+            return dict(estado="sin_comparar", detalle="",
+                        resumen=f"⚠ Descargado en {obtenido}, sin validar: {origen.get('error') or 'el servicio no entregó la lista de pistas'}."
+                                " Pulsa Validar para reintentar.")
+        return dict(estado="sin_datos", detalle="",
+                    resumen=f"Descargado en {obtenido}. Este tipo de enlace (playlist, artista o mix) no se puede comparar con el origen.")
 
     por_num = {(p["disco"], p["pista"]): p for p in origen["pistas"]}
     por_titulo = {_flexible(p["titulo"]): p for p in origen["pistas"]}
@@ -877,13 +900,15 @@ def descargar(id_trabajo, url):
         validacion["detalle"] = (validacion.get("detalle") or "") + f"\nPortada incrustada en {incrustadas} canción(es)."
     if sin_portada:
         validacion["resumen"] = (validacion.get("resumen") or "") + f" · {sin_portada} canción(es) sin portada"
+    if _cancelado(id_trabajo):      # se canceló mientras validaba: no dejar una ficha sin su descarga
+        descartar(id_trabajo)
+        return _json(ok=False, cancelado=True, mensaje="Cancelada.")
     analizar = _carpeta_album(archivos, carpeta)
     ficha = dict(id=id_trabajo, servicio=servicio, url=url, analizar=analizar,
                  titulo=os.path.basename(analizar) if analizar != carpeta else f"{len(archivos)} canciones",
                  archivos=len(archivos), validacion=validacion["estado"], resumen=validacion["resumen"],
                  detalle=validacion["detalle"])
-    with open(_ficha(id_trabajo), "w", encoding="utf-8") as f:
-        json.dump(ficha, f, ensure_ascii=False)
+    _guardar_ficha(id_trabajo, ficha)
     _fase(id_trabajo, fase="Listo")
     avisos = texto[-600:] if (_ERROR.search(texto) or not ok) else ""
     return _json(ok=True, avisos=avisos, **ficha)
@@ -899,8 +924,7 @@ def validar(id_trabajo):
     archivos = sorted(_archivos_audio(_carpeta_trabajo(id_trabajo)))
     v = _validar(ficha.get("servicio", ""), ficha.get("url", ""), archivos)
     ficha.update(validacion=v["estado"], resumen=v["resumen"], detalle=v["detalle"])
-    with open(_ficha(id_trabajo), "w", encoding="utf-8") as f:
-        json.dump(ficha, f, ensure_ascii=False)
+    _guardar_ficha(id_trabajo, ficha)
     return _json(**v)
 
 
@@ -946,7 +970,7 @@ def vaciar(activos=""):
             if os.path.isdir(ruta):
                 shutil.rmtree(ruta, ignore_errors=True)
                 n += 1
-            elif nombre.endswith(".json"):
+            elif nombre.endswith((".json", ".json.tmp")):
                 os.remove(ruta)
     return str(n)
 
@@ -1150,6 +1174,10 @@ def _quitar_disco(album):
     return re.sub(r"\s*[\(\[]\s*(?:cd|disc|disco|disk)\s*\d+\s*[\)\]]\s*$", "", album, flags=re.I).strip()
 
 
+class _MejorQueBiblioteca(Exception):
+    """La descarga supera a lo que ya está en la Biblioteca: decide Den, no se pisa ni se borra nada."""
+
+
 def _importar(carpeta, anio_original):
     archivos = sorted(_archivos_audio(carpeta))
     grupos = collections.OrderedDict()
@@ -1197,10 +1225,26 @@ def _importar(carpeta, anio_original):
         ruta_album = ruta_album or os.path.join(ruta_artista, dir_album)
 
         varias = len({os.path.dirname(a) for a, _ in g}) > 1
+
+        def _destino(a):
+            sub = os.path.basename(os.path.dirname(a))
+            return os.path.join(ruta_album, sub) if varias and _DISCO.match(sub) else ruta_album
+
+        peores = []
+        for a, _ in g:
+            actual = os.path.join(_destino(a), os.path.basename(a))
+            if os.path.exists(actual):
+                (b0, h0), (b1, h1) = _medir(actual), _medir(a)
+                if b0 and b1 and b1 >= b0 and h1 >= h0 and (b1, h1) != (b0, h0):
+                    peores.append(f"{_formato(b0, h0)} y esta es {_formato(b1, h1)}")
+        if peores:
+            raise _MejorQueBiblioteca(f"No se importó: en la Biblioteca ya hay {len(peores)} canción(es) de este álbum con menos calidad "
+                                      f"({peores[0]}). Para reemplazarlas, borra las antiguas de «{os.path.relpath(ruta_album, RUTA_BIBLIOTECA)}» "
+                                      "y pulsa Importar.")
+
         n = existian = 0
         for a, _ in g:
-            sub = os.path.basename(os.path.dirname(a))
-            destino_dir = os.path.join(ruta_album, sub) if varias and _DISCO.match(sub) else ruta_album
+            destino_dir = _destino(a)
             os.makedirs(destino_dir, exist_ok=True)
             lrc = os.path.splitext(a)[0] + ".lrc"
             for origen in [a] + ([lrc] if os.path.exists(lrc) else []):
@@ -1235,6 +1279,8 @@ def importar(id_trabajo, anio_original=True):
         return _json(ok=False, informe="La descarga ya no está en DescargasHiFi.", movidos=[], carpetas=[])
     try:
         movidos, informe, carpetas = _importar(carpeta, bool(anio_original))
+    except _MejorQueBiblioteca as e:
+        return _json(ok=False, informe=str(e), movidos=[], carpetas=[])
     except Exception as e:
         # no se borra nada: lo que falta sigue en pendientes y se puede reintentar
         return _json(ok=False, informe=f"No se pudo terminar de importar: {e}", movidos=[], carpetas=[])

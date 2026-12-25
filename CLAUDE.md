@@ -28,7 +28,8 @@ Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única
     - `login_tidal` (PKCE: el usuario pega la URL de la página «Oops»), `login_qobuz` (token);
     - `_cargar_sesion_tidal` (1.2): relee el token cada vez y no lo borra si falla la red. No vuelvas a `Tidal.login_token()` de `tidaler`: es lo que fallaba;
     - `_asegurar_portadas` (1.1): incrusta la portada que falte, antes de validar;
-    - `_solo_atmos` y `_RegistroTidal` (1.3): detectan las ediciones solo Atmos y llevan la causa de los errores de TIDAL a la tarjeta.
+    - `_solo_atmos` y `_RegistroTidal` (1.3): detectan las ediciones solo Atmos y llevan la causa de los errores de TIDAL a la tarjeta;
+    - `_guardar_ficha`, `_sin_claves` y `_MejorQueBiblioteca` (1.4): la ficha se escribe completa o no se toca, los mensajes no muestran datos de la sesión y no se borra una descarga mejor que la de la Biblioteca.
 - **`Cola.kt`** es la cola de trabajos: hasta 5 descargas a la vez, más un hilo en serie para configurar, importar y validar.
   - `importarDirecto`: importa a la Biblioteca apenas valida. Si está apagado, abre la descarga en el Separador de Pistas.
   - `importarTodo()` importa todo menos lo que llegó con menos calidad que el origen.
@@ -63,6 +64,7 @@ Todo esto está hecho y probado en el teléfono con la 1.2 (08-12-2026), incluid
 - **No desinstales la app ni borres sus datos,** porque se pierden los inicios de sesión. Instala encima con `adb install -r`.
 - **Cada versión nueva:**
   - sube `versionCode` y `versionName` en `app/build.gradle.kts`;
+  - corre `tools/prueba_motor.py`, `prueba_atmos.py` y `prueba_portadas.py`;
   - escribe `docs/notas/NOTAS-X.Y.md`;
   - actualiza la versión en `README.md` y agrega la fila en `docs/CONTEXTO.md`;
   - haz un commit «Descargador HiFi X.Y» con la etiqueta `vX.Y`;

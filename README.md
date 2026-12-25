@@ -4,7 +4,7 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 
 | | |
 |---|---|
-| Versión actual | **1.3** (versionCode 4), del 24 de diciembre de 2026 |
+| Versión actual | **1.4** (versionCode 5), del 24 de diciembre de 2026 |
 | Paquete | `cl.den.descargadorhifi` |
 | Android | 8.0 o superior (minSdk 26, targetSdk 35), solo arm64-v8a |
 | Versiones | [Releases](https://github.com/Deni-DeFerari/descargador-hifi/releases) |
@@ -18,7 +18,7 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 - **Importa a la Biblioteca** (`Artista / Año - Álbum`) sin cambiar las etiquetas ni pisar lo que ya existe, y borra la carpeta de la descarga.
 - **Permite actuar sobre todo junto:** importar todo, validar y vaciar. Vaciar no toca la Biblioteca.
 
-Lo que llega con menos calidad que el origen, incompleto o sin ninguna pista que se pueda comparar, no se importa solo: queda en «Para revisar».
+Lo que llega con menos calidad que el origen, incompleto o sin poder compararse (por ejemplo, si falla la consulta al servicio), no se importa solo: queda en «Para revisar». Tampoco se importa si la Biblioteca ya tiene el mismo álbum en menor calidad: la app avisa y no borra ninguno de los dos.
 
 **No descarga Dolby Atmos.** Si el enlace es de una edición solo Atmos de TIDAL, llega en estéreo y queda en «Para revisar», para que decidas si importarla o buscar la edición estéreo.
 

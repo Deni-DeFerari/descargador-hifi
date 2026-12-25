@@ -151,7 +151,7 @@ object Cola {
                 when {
                     t.validacion == "menor" -> {}                 // queda en «Para revisar»
                     !importarDirecto -> t.abrirSolo = true
-                    t.validacion == "sin_comparar" -> {}          // 1.3: no se comparó ninguna pista, decide Den
+                    t.validacion == "sin_comparar" -> {}          // no se pudo comparar, o es una edición solo Atmos: decide Den
                     else -> importar(t)
                 }
             } else {
