@@ -228,7 +228,8 @@ def configurar_herramientas(ffmpeg_path):
         settings = Settings()
         for clave, valor in (
             ("path_binary_ffmpeg", ffmpeg_path),
-            ("extract_flac", "True"),
+            # Atmos llega en E-AC-3/AC-4 dentro de MP4; no forzar extracción a FLAC
+            ("extract_flac", "False"),
             ("quality_audio", "HI_RES_LOSSLESS"),
             ("download_dolby_atmos", "True"),
         ):
@@ -562,16 +563,39 @@ def _origen_qobuz(url):
 def _sesion_tidal():
     from tidaler.config import Settings, Tidal
     import tidalapi
-    tidal = Tidal(Settings())
+
+    # Guardar en disco para que cualquier Settings() posterior vea Atmos activo
+    settings = Settings()
+    for clave, valor in (
+        ("download_dolby_atmos", "True"),
+        ("extract_flac", "False"),
+        ("quality_audio", "HI_RES_LOSSLESS"),
+    ):
+        with contextlib.suppress(Exception):
+            settings.set_option(clave, valor)
+    with contextlib.suppress(Exception):
+        settings.save()
+
+    tidal = Tidal(settings)
     ok, motivo = _cargar_sesion_tidal(tidal)
     if not ok:
         raise RuntimeError(motivo)
+
     # Siempre la máxima (MAX: hasta 24/192), sin depender del archivo de ajustes de tidaler
     tidal.session.audio_quality = tidalapi.Quality.hi_res_lossless
-    tidal.settings.data.quality_audio = tidalapi.Quality.hi_res_lossless
-    # Dolby Atmos activo en esta sesión aunque la configuración guardada sea anterior
     with contextlib.suppress(Exception):
-        tidal.settings.set_option("download_dolby_atmos", "True")
+        tidal.settings.data.quality_audio = tidalapi.Quality.hi_res_lossless
+
+    # Asegurar también en la instancia que usará Download
+    for clave, valor in (
+        ("download_dolby_atmos", "True"),
+        ("extract_flac", "False"),
+        ("quality_audio", "HI_RES_LOSSLESS"),
+    ):
+        with contextlib.suppress(Exception):
+            tidal.settings.set_option(clave, valor)
+    with contextlib.suppress(Exception):
+        tidal.settings.save()
     return tidal
 
 
@@ -841,11 +865,10 @@ def _descargar_tidal(url, carpeta, abortar):
 
     from rich.progress import Progress
     from tidaler import cli
-    from tidaler.config import HandlingApp, Settings
+    from tidaler.config import HandlingApp
     from tidaler.constants import CTX_TIDAL
     from tidaler.download import Download
 
-    settings = Settings()
     tidal = _sesion_tidal()
     handling = HandlingApp()
     progreso_rich = Progress(auto_refresh=False)
