@@ -12,7 +12,7 @@ android {
         applicationId = "cl.den.descargadorhifi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
+        versionCode = 7
         versionName = "1.4-atmos"
 
         ndk {
@@ -63,26 +63,21 @@ chaquopy {
             // pydantic 2.13.5 es la única versión que exige exactamente pydantic-core 2.46.5
             install("pydantic==2.13.5")
 
-            // Fijar cotas compatibles entre tidaler, tiddl y tidal-wave
-            install("rich>=13.7.0,<15")
-            install("typer>=0.12.0,<0.21")
-
-            // pycryptodome no tiene versión para Android: se instala el wheel vacío y motor.py usa pyaes
+            // pycryptodome no tiene versión para Android: se instala un reemplazo vacío y motor.py usa pyaes
             install("libs/pycryptodome-3.24.1-py3-none-any.whl")
             install("pyaes")
             install("requests")
             install("mutagen")
 
-            // Motores de descarga
+            // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.2 no fija versiones y convive con tidaler.
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
-            install("tiddl==2.8.0")
-            // msgpack (lo pide tidal-wave) solo se publica con código en C, que Chaquopy no compila: wheel local de la 1.2.4
-            // oficial, generado con MSGPACK_PUREPYTHON=1 (Python puro, mismo formato). Va antes de tidal-wave para que pip use este
-            install("libs/msgpack-1.2.4-py3-none-any.whl")
-            install("tidal-wave")
- 
 
+            // Motores extra para la secuencia Atmos:
+            // 1.º tiddl, 2.º tidal-wave, 3.º tidaler (ya instalado arriba) y 4.º FLAC Hi-Res con tidaler.
+            install("tiddl")
+            install("dataclass-wizard")
+            install("tidal-wave")
         }
     }
 }
