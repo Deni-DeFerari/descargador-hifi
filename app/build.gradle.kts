@@ -76,8 +76,9 @@ chaquopy {
             // Motores de descarga
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
-            install("tiddl>=3.4.1")
+            install("git+https://github.com")
             install("tidal-wave")
+
         }
     }
 }
