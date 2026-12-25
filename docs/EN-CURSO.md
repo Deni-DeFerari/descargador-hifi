@@ -11,7 +11,7 @@
 ## En curso: 1.4-atmos en `main` (versionCode 6)
 - **Hecho (25-12-2026):** la compilación en GitHub fallaba porque `tidal-wave` pide `msgpack`, que solo se publica con código en C. Se agregó `app/libs/msgpack-1.2.4-py3-none-any.whl`, generado del código oficial de PyPI con `MSGPACK_PUREPYTHON=1 pip wheel` (Python puro), y se instala antes de `tidal-wave`.
 - **Probado:** las pruebas propias de msgpack con ese wheel (157 pasan). **No probado:** la app en el teléfono.
-- **Falta:** con las versiones que instala el build, `tidal_wave.main` no importa en el PC (`dataclass_wizard` 1.0.0 no tiene `Pattern`) y `motor.py` busca `app` en `tiddl.cli`, que en tiddl 2.8.0 se llama `cli`. Los dos intentos fallan y `motor.py` sigue con el siguiente.
+- **`motor.py` (25-12-2026):** Den subió una versión nueva, que solo cambia cómo se buscan tiddl y tidal-wave. En el PC, los dos intentos siguen fallando y `motor.py` pasa al siguiente. Falta que Den decida si se quitan de la app.
 
 ## Pendientes
 - GitHub compila `main` desde el 25-12-2026 (`.github/workflows/compilar.yml`).
