@@ -27,7 +27,8 @@ RUTA_MUSICA = "/storage/emulated/0/Music/DescargasHiFi"
 RUTA_PENDIENTES = RUTA_MUSICA + "/pendientes"
 RUTA_BIBLIOTECA = "/storage/emulated/0/Download/Musica/Biblioteca"
 MAX_SALIDA = 3000
-EXT_AUDIO = {".flac", ".m4a", ".mp4", ".mp3", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wv", ".ape", ".ogg", ".opus"}
+EXT_AUDIO = {".flac", ".m4a", ".mp4", ".mp3", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wv", ".ape", ".ogg", ".opus",
+             ".ec3", ".eac3", ".ac4"}  # Dolby Atmos: E-AC-3 / AC-4
 # Plantilla por defecto de qobuz-cli, dentro de la carpeta del trabajo (debe ser relativa)
 PLANTILLA_QOBUZ = "{albumartist}/{album} ({year})/%{?is_multidisc,Disc {media_number}/|}{tracknumber}. {tracktitle}.{ext}"
 
@@ -218,7 +219,7 @@ def probar_ffmpeg(ruta_ffmpeg):
 
 
 def configurar_herramientas(ffmpeg_path):
-    """Configura tidaler (calidad, FFmpeg y extracción de FLAC). La carpeta de
+    """Configura tidaler (calidad, FFmpeg, extracción de FLAC y Dolby Atmos). La carpeta de
     destino se fija por trabajo, no aquí."""
     _entorno_ffmpeg(ffmpeg_path)
 
@@ -229,6 +230,7 @@ def configurar_herramientas(ffmpeg_path):
             ("path_binary_ffmpeg", ffmpeg_path),
             ("extract_flac", "True"),
             ("quality_audio", "HI_RES_LOSSLESS"),
+            ("download_dolby_atmos", "True"),
         ):
             settings.set_option(clave, valor)
         settings.save()
@@ -567,6 +569,9 @@ def _sesion_tidal():
     # Siempre la máxima (MAX: hasta 24/192), sin depender del archivo de ajustes de tidaler
     tidal.session.audio_quality = tidalapi.Quality.hi_res_lossless
     tidal.settings.data.quality_audio = tidalapi.Quality.hi_res_lossless
+    # Dolby Atmos activo en esta sesión aunque la configuración guardada sea anterior
+    with contextlib.suppress(Exception):
+        tidal.settings.set_option("download_dolby_atmos", "True")
     return tidal
 
 
@@ -592,7 +597,15 @@ def _solo_atmos(pista):
     return "DOLBY_ATMOS" in modos and "STEREO" not in modos
 
 
-AVISO_ATMOS = "Este enlace es de la edición Dolby Atmos; la app descarga su versión estéreo."
+def _tiene_atmos(pista):
+    """True si la pista ofrece Dolby Atmos (aunque también ofrezca estéreo)."""
+    modos = [str(m) for m in getattr(pista, "audio_modes", None) or []]
+    return "DOLBY_ATMOS" in modos
+
+
+AVISO_ATMOS = ("La app pidió Dolby Atmos (download_dolby_atmos activo), pero TIDAL no lo entregó a tu cuenta "
+               "o la edición no lo tiene disponible. Revisa tu suscripción de TIDAL HiFi Plus/Atmos, o usa el "
+               "enlace de la edición estéreo si prefieres FLAC sin pérdida.")
 
 
 def _origen_tidal(url, con_calidad):
@@ -605,7 +618,8 @@ def _origen_tidal(url, con_calidad):
     fallo = ""      # por qué no se supo la calidad (el primer error)
     for t in pistas[:80]:
         d = dict(disco=int(getattr(t, "volume_num", 1) or 1), pista=int(getattr(t, "track_num", 0) or 0),
-                 titulo=getattr(t, "name", "") or "", bits=0, hz=0, atmos=_solo_atmos(t))
+                 titulo=getattr(t, "name", "") or "", bits=0, hz=0,
+                 atmos=_solo_atmos(t), tiene_atmos=_tiene_atmos(t))
         if con_calidad:
             try:
                 st = t.get_stream()
@@ -646,9 +660,25 @@ def _codec_estereo(ruta):
         if type(f).__name__ == "FLAC":
             return "FLAC"
         codec = str(getattr(getattr(f, "info", None), "codec", "") or "").lower()
+        if any(p in codec for p in ("ec-3", "eac3", "ec3", "ac-4", "ac4")):
+            return ""
         return "AAC" if codec.startswith("mp4a") else codec.upper() if codec in ("flac", "alac") else ""
     except Exception:
         return ""
+
+
+def _es_atmos(ruta):
+    """True si el archivo usa un códec Dolby Atmos (E-AC-3 o AC-4)."""
+    ext = os.path.splitext(ruta)[1].lower()
+    if ext in (".ec3", ".eac3", ".ac4"):
+        return True
+    try:
+        from mutagen import File as MFile
+        f = MFile(ruta)
+        codec = str(getattr(getattr(f, "info", None), "codec", "") or "").lower()
+        return any(p in codec for p in ("ec-3", "eac3", "ec3", "ac-4", "ac4"))
+    except Exception:
+        return False
 
 
 def _num(valor):
@@ -670,14 +700,17 @@ def _validar(servicio, url, archivos, origen=None):
         bits, hz = _medir(a)
         medidas.append(dict(nombre=os.path.basename(a), disco=_num(t.get("discnumber")) or 1,
                             pista=_num(t.get("tracknumber")), titulo=t.get("title", ""), bits=bits, hz=hz))
-    formatos = collections.Counter(_formato(m["bits"], m["hz"]) for m in medidas)
+    formatos = collections.Counter(
+        "Dolby Atmos" if _es_atmos(a) else _formato(m["bits"], m["hz"])
+        for m, a in zip(medidas, archivos)
+    )
     obtenido = ", ".join(f"{n}× {f}" if len(formatos) > 1 else f for f, n in formatos.most_common())
 
     # Una pista que existe SOLO en Atmos llega en estéreo: en FLAC sin pérdida (24/48 en la prueba de Den, 24-12-2026) o en
     # AAC, con pérdida. No es lo que ofrece el enlace, así que decide Den; pero solo el AAC es «menos calidad».
     # Las que existen en estéreo Y en Atmos no entran aquí: se comparan como cualquier otra.
     estereo = [(m["nombre"], c) for m, a in zip(medidas, archivos)
-               if (m["disco"], m["pista"]) in atmos and (c := _codec_estereo(a))]
+               if (m["disco"], m["pista"]) in atmos and not _es_atmos(a) and (c := _codec_estereo(a))]
     if estereo:
         aac = sum(c == "AAC" for _, c in estereo)
         detalle = "\n".join(f"{n}: {c} estéreo (origen Dolby Atmos)" for n, c in estereo[:30])
@@ -699,8 +732,12 @@ def _validar(servicio, url, archivos, origen=None):
     por_num = {(p["disco"], p["pista"]): p for p in origen["pistas"]}
     por_titulo = {_flexible(p["titulo"]): p for p in origen["pistas"]}
     menores, iguales, sin_ref = [], 0, 0
-    for m in medidas:
+    for m, a in zip(medidas, archivos):
         p = por_num.get((m["disco"], m["pista"])) or por_titulo.get(_flexible(m["titulo"]))
+        if _es_atmos(a):
+            # Se pidió Atmos (download_dolby_atmos) y llegó Atmos: es lo esperado
+            iguales += 1
+            continue
         if not p or not p.get("bits"):
             sin_ref += 1
             continue
@@ -887,7 +924,7 @@ def descargar(id_trabajo, url):
         shutil.rmtree(carpeta, ignore_errors=True)  # nada que conservar: la carpeta queda limpia
         _fase(id_trabajo, fase="Error")
         mensaje = texto or "No se descargó ninguna canción."
-        if any(p.get("atmos") for p in (origen or {}).get("pistas") or []):
+        if any(p.get("atmos") or p.get("tiene_atmos") for p in (origen or {}).get("pistas") or []):
             mensaje = f"{AVISO_ATMOS}\n\n{mensaje}"
         return _json(ok=False, mensaje=mensaje)
 
@@ -1234,13 +1271,18 @@ def _importar(carpeta, anio_original):
         for a, _ in g:
             actual = os.path.join(_destino(a), os.path.basename(a))
             if os.path.exists(actual):
-                (b0, h0), (b1, h1) = _medir(actual), _medir(a)
-                if b0 and b1 and b1 >= b0 and h1 >= h0 and (b1, h1) != (b0, h0):
-                    peores.append(f"{_formato(b0, h0)} y esta es {_formato(b1, h1)}")
+                if _es_atmos(a) != _es_atmos(actual):
+                    peores.append("la Biblioteca tiene estéreo y esta es Dolby Atmos" if _es_atmos(a)
+                                  else "la Biblioteca ya tiene Dolby Atmos y esta es estéreo")
+                    continue
+                if not _es_atmos(a):
+                    (b0, h0), (b1, h1) = _medir(actual), _medir(a)
+                    if b0 and b1 and b1 >= b0 and h1 >= h0 and (b1, h1) != (b0, h0):
+                        peores.append(f"{_formato(b0, h0)} y esta es {_formato(b1, h1)}")
         if peores:
-            raise _MejorQueBiblioteca(f"No se importó: en la Biblioteca ya hay {len(peores)} canción(es) de este álbum con menos calidad "
-                                      f"({peores[0]}). Para reemplazarlas, borra las antiguas de «{os.path.relpath(ruta_album, RUTA_BIBLIOTECA)}» "
-                                      "y pulsa Importar.")
+            raise _MejorQueBiblioteca(f"No se importó: en la Biblioteca ya hay {len(peores)} canción(es) de este álbum con calidad "
+                                      f"distinta o inferior ({peores[0]}). Para reemplazarlas, borra las antiguas de "
+                                      f"«{os.path.relpath(ruta_album, RUTA_BIBLIOTECA)}» y pulsa Importar.")
 
         n = existian = 0
         for a, _ in g:
