@@ -1,6 +1,6 @@
 # En curso
 
-Última actualización: 24-12-2026. Versión en `main`: **1.4** (versionCode 5). En el teléfono de Den, lo último confirmado es la **1.3**.
+Última actualización: 25-12-2026. Versión en `main`: **1.4** (versionCode 5). En el teléfono de Den, lo último confirmado es la **1.3**.
 
 ## En curso: probar la 1.4 en el teléfono
 - **Hecho:** compilada en la sesión web de Claude, que le envió la APK a Den en el chat. SHA-256: `774756d5d611deee2015722f0173121ae12112b117dda5ddbe69d1691ffea607`. Notas en `docs/notas/NOTAS-1.4.md`.
@@ -9,5 +9,5 @@
 - **Después:** pasar lo probado a «Probado» en las notas y en el release.
 
 ## Pendientes
-- La rama `dolby-atmos` la pidió Den el 24-12-2026 como copia de `main` en la 1.3, para sus propios experimentos. No tiene la 1.4. No se integra a `main` sin preguntarle.
+- La rama `dolby-atmos` la pidió Den el 24-12-2026 como copia de `main`, para sus propios experimentos. El 25-12-2026 recibió la 1.4 (PR #1). No se integra a `main` sin preguntarle.
 - Para compilar en el PC Denchino falta el JDK 17 (`winget install EclipseAdoptium.Temurin.17.JDK`): estaba en `C:\CastHiFi`, que ya no existe.
