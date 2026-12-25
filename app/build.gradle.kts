@@ -68,6 +68,9 @@ chaquopy {
             install("pyaes")
             install("requests")
             install("mutagen")
+            install("tiddl")
+            install("tidal-wave")
+            install("tidal-dl-ng==0.1.8")
 
             // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.2 no fija versiones y convive con tidaler.
             install("tidaler==0.1.8")
