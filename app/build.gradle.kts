@@ -77,6 +77,9 @@ chaquopy {
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
             install("tiddl==2.8.0")
+            // msgpack (lo pide tidal-wave) solo se publica con código en C, que Chaquopy no compila: wheel local de la 1.2.4
+            // oficial, generado con MSGPACK_PUREPYTHON=1 (Python puro, mismo formato). Va antes de tidal-wave para que pip use este
+            install("libs/msgpack-1.2.4-py3-none-any.whl")
             install("tidal-wave")
  
 
