@@ -73,6 +73,7 @@ Todo esto está hecho y probado en el teléfono con la 1.2 (08-12-2026), incluid
 - **No descargues álbumes de prueba con datos móviles.**
 
 ## Compilar
+- **En GitHub (desde el 25-12-2026, a pedido de Den):** `.github/workflows/compilar.yml` corre las pruebas y compila `main` al subir una versión nueva (`app/build.gradle.kts`) o a mano (Actions › Compilar APK › Run workflow). La APK queda como artefacto por 30 días, con la misma firma. No publica releases.
 - **En el PC de Den:** `python tools/compilar.py`.
   - Corre `assembleDebug` y firma con `firma/debug.keystore`, la misma llave de la app ya instalada, así que funciona igual desde los dos computadores.
   - Si alguna vez adb rechaza la instalación por la firma, **no desinstales**: avísale a Den.
