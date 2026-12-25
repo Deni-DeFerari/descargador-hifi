@@ -12,8 +12,8 @@ android {
         applicationId = "cl.den.descargadorhifi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4-prueba"
+        versionCode = 6
+        versionName = "1.4-atmos"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -25,7 +25,16 @@ android {
     signingConfigs {
         getByName("debug") {
             storeFile = rootProject.file("firma/debug.keystore")
-            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
         }
     }
 
@@ -37,7 +46,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    packaging { jniLibs { useLegacyPackaging = true } }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 chaquopy {
@@ -49,10 +63,13 @@ chaquopy {
             // pydantic 2.13.5 es la única versión que exige exactamente pydantic-core 2.46.5
             install("pydantic==2.13.5")
 
-            // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.3+ exige rich>=15 y typer>=0.26.8.
-            // qobuz-cli 0.0.2 no fija versiones, por eso es la única que convive con tidaler.
-            // pycryptodome no tiene versión para Android: se instala un reemplazo vacío y motor.py usa pyaes
+            // pycryptodome no tiene versión para Android: se instala el wheel vacío y motor.py usa pyaes
             install("libs/pycryptodome-3.24.1-py3-none-any.whl")
+            install("pyaes")
+            install("requests")
+            install("mutagen")
+
+            // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.2 no fija versiones y convive con tidaler.
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
         }
