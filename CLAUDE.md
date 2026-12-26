@@ -39,8 +39,7 @@ Den trabaja en **dos computadores** y con **dos cuentas de Claude**. **La única
 - **Dependencias de Python,** fijadas en `app/build.gradle.kts` (los comentarios explican por qué):
   - `tidaler==0.1.8` y `qobuz-cli==0.0.2`;
   - `pydantic==2.13.5`, con la rueda local `pydantic_core` para Android;
-  - `pycryptodome` vacío: `motor.py` lo reemplaza con `pyaes`;
-  - `msgpack` 1.2.4 en Python puro (rueda local), porque Chaquopy no compila su código en C.
+  - `pycryptodome` vacío: `motor.py` lo reemplaza con `pyaes`.
 - **Rutas:**
   - descargas: `/storage/emulated/0/Music/DescargasHiFi`;
   - biblioteca: `/storage/emulated/0/Download/Musica/Biblioteca` (`Artista / "Año - Álbum"`).

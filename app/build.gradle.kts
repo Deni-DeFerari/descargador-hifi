@@ -12,8 +12,8 @@ android {
         applicationId = "cl.den.descargadorhifi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.4-atmos-2"
+        versionCode = 9
+        versionName = "1.4"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -25,16 +25,7 @@ android {
     signingConfigs {
         getByName("debug") {
             storeFile = rootProject.file("firma/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
-
-    buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
         }
     }
 
@@ -46,12 +37,7 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 chaquopy {
@@ -63,24 +49,12 @@ chaquopy {
             // pydantic 2.13.5 es la única versión que exige exactamente pydantic-core 2.46.5
             install("pydantic==2.13.5")
 
+            // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.3+ exige rich>=15 y typer>=0.26.8.
+            // qobuz-cli 0.0.2 no fija versiones, por eso es la única que convive con tidaler.
             // pycryptodome no tiene versión para Android: se instala un reemplazo vacío y motor.py usa pyaes
             install("libs/pycryptodome-3.24.1-py3-none-any.whl")
-            install("pyaes")
-            install("requests")
-            install("mutagen")
-            // Wheel local de msgpack (sin C) que exige tidal-wave para no compilar en Android
-            install("libs/msgpack-1.2.4-py3-none-any.whl")
-
-            // tidaler exige rich<15 y typer<0.21; qobuz-cli 0.0.2 no fija versiones y convive con tidaler.
             install("tidaler==0.1.8")
             install("qobuz-cli==0.0.2")
-
-            // Motores extra para la secuencia Atmos:
-            // 1.º tiddl 2.8.0 (CLI en cli), 2.º tidal-wave, 3.º tidaler (ya instalado arriba) y 4.º FLAC Hi-Res con tidaler.
-            install("tiddl==2.8.0")
-            // dataclass-wizard 1.0.0 es la que exige tidal-wave; el código parchea Pattern en tiempo de ejecución
-            install("dataclass-wizard==1.0.0")
-            install("tidal-wave")
         }
     }
 }

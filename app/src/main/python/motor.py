@@ -1,47 +1,51 @@
 """Motor de descargas para Android (Chaquopy).
 
-Usa 3 módulos distintos para intentar Dolby Atmos y 1 para FLAC Hi-Res de fallback.
+En Chaquopy no hay un intérprete de Python ejecutable como subproceso, así que
+tidaler y qobuz-cli se llaman dentro del mismo proceso. Cada descarga es un
+"trabajo" que corre en su propio hilo (hasta 5 a la vez desde la app), se
+guarda en DescargasHiFi/pendientes/<id>, se valida contra la calidad de origen y se
+importa a la Biblioteca (sola o cuando Den lo decide); después su carpeta se borra.
 """
 import collections
 import contextlib
-import importlib
 import io
 import json
 import os
-import pkgutil
 import re
 import shutil
 import subprocess
 import sys
 import threading
-import time
 import traceback
 import unicodedata
 import warnings
 
+# Avisos internos de aiohttp (sockets sin cerrar) que solo ensucian la salida
 warnings.simplefilter("ignore", ResourceWarning)
 
 RUTA_MUSICA = "/storage/emulated/0/Music/DescargasHiFi"
 RUTA_PENDIENTES = RUTA_MUSICA + "/pendientes"
 RUTA_BIBLIOTECA = "/storage/emulated/0/Download/Musica/Biblioteca"
 MAX_SALIDA = 3000
-EXT_AUDIO = {".flac", ".m4a", ".mp4", ".mp3", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wv", ".ape", ".ogg", ".opus",
-             ".ec3", ".eac3", ".ac4"}
+EXT_AUDIO = {".flac", ".m4a", ".mp4", ".mp3", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wv", ".ape", ".ogg", ".opus"}
+# Plantilla por defecto de qobuz-cli, dentro de la carpeta del trabajo (debe ser relativa)
 PLANTILLA_QOBUZ = "{albumartist}/{album} ({year})/%{?is_multidisc,Disc {media_number}/|}{tracknumber}. {tracktitle}.{ext}"
 
+# Salida limpia (sin códigos de color) para mostrarla en la app
 os.environ.setdefault("NO_COLOR", "1")
 os.environ.setdefault("TERM", "dumb")
+# tidaler y qobuz-cli guardan su configuración en ~/.config
 if not os.environ.get("HOME"):
     os.environ["HOME"] = os.path.dirname(os.path.abspath(__file__))
 
-RUTA_TOKEN_TIDAL = os.path.join(os.environ["HOME"], ".config", "tidaler", "token_motor.json")
-TV_CLIENT_ID = "4N3n6Q1x95LL5K7p"
-_RUTA_FFMPEG = ""
-
 
 def _asegurar_aes():
+    """tidaler importa AES de pycryptodome. En Android, pip compila pycryptodome
+    para Windows (.pyd) y no carga; en ese caso se usa un reemplazo con pyaes
+    (Python puro, ya instalado por tidalapi). Solo cubre lo que usa tidaler."""
     import sys
     import types
+
     try:
         from Crypto.Cipher import AES  # noqa: F401
         from Crypto.Util import Counter  # noqa: F401
@@ -49,7 +53,9 @@ def _asegurar_aes():
     except (ImportError, OSError):
         for nombre in [m for m in sys.modules if m == "Crypto" or m.startswith("Crypto.")]:
             del sys.modules[nombre]
+
     import pyaes
+
     MODE_CBC, MODE_CTR = 2, 6
 
     class _Cifrador:
@@ -69,6 +75,7 @@ def _asegurar_aes():
             return b"".join(self._modo.decrypt(datos[i:i + 16]) for i in range(0, len(datos), 16))
 
     def _new_counter(nbits, prefix=b"", suffix=b"", initial_value=0, **_):
+        # Valor inicial del contador de 128 bits: prefijo + contador de nbits
         return (int.from_bytes(prefix, "big") << nbits) | initial_value
 
     crypto, cipher, aes, util, counter = (types.ModuleType(n) for n in (
@@ -81,6 +88,12 @@ def _asegurar_aes():
 
 
 _asegurar_aes()
+
+
+# ---------------------------------------------------------------- Salida por hilo
+# Con varias descargas a la vez, cada hilo debe capturar solo lo que imprime su
+# propia descarga: sys.stdout/sys.stderr se reemplazan por un repartidor que
+# escribe en el búfer del hilo actual (o en la salida original si no hay).
 
 _LOCAL = threading.local()
 
@@ -119,6 +132,7 @@ if not isinstance(sys.stdout, _SalidaPorHilo):
 
 
 def _capturar(funcion):
+    """Ejecuta funcion() capturando lo que imprime este hilo; devuelve (ok, texto)."""
     buffer = io.StringIO()
     anterior = getattr(_LOCAL, "buffer", None)
     _LOCAL.buffer = buffer
@@ -127,7 +141,7 @@ def _capturar(funcion):
         ok = funcion() is not False
     except SystemExit as e:
         ok = e.code in (0, None)
-    except BaseException as e:
+    except BaseException as e:  # incluye click.Abort / typer.Exit
         buffer.write(f"\n{type(e).__name__}: {e}\n")
         buffer.write(traceback.format_exc(limit=3))
     finally:
@@ -135,18 +149,24 @@ def _capturar(funcion):
     return ok, buffer.getvalue().strip()[-MAX_SALIDA:]
 
 
-_BORDES = re.compile(r"[─-╿]")
+_BORDES = re.compile(r"[─-╿]")  # caracteres de cajas/paneles de rich
 _ERROR = re.compile(r"^\s*(Error\b|✗)", re.M)
+
+
 _RUIDO = re.compile(r"Task was destroyed|Task exception was never retrieved|<Task |_staggered\.py|cb=\[|"
                     r"/data/data/|ResourceWarning|tracemalloc|Unclosed (client session|connector)|"
                     r"client_session:|connector:|connections:|^\s*(Traceback|File \"|\^+$)")
 
 
 def _sin_claves(texto):
+    """Quita los parámetros de las direcciones (?sessionId=…, ?user_auth_token=…): los errores de red traen la dirección
+    completa y terminaban en la tarjeta y en la ficha .json, que está en el almacenamiento compartido."""
     return re.sub(r"(https?://[^\s?'\"]+)\?[^\s'\"]+", r"\1", str(texto))
 
 
 def _limpiar(texto):
+    """Quita los paneles dibujados por rich, el ruido interno de asyncio/aiohttp y las líneas vacías repetidas.
+    Las líneas de error van primero para que se vean en la tarjeta."""
     lineas = [" ".join(_BORDES.sub(" ", l).split()) for l in _sin_claves(texto).splitlines()]
     lineas = [l for l in lineas if not _RUIDO.search(l)]
     errores = [l for l in lineas if _ERROR.search(l) or "Error" in l or "error" in l]
@@ -161,7 +181,7 @@ def _limpiar(texto):
 
 def _formatear(ok, texto):
     texto = _limpiar(texto)
-    ok = ok and not _ERROR.search(texto)
+    ok = ok and not _ERROR.search(texto)  # qobuz-cli informa errores sin fallar
     return ("✅ Completado" if ok else "❌ Error") + (f":\n{texto}" if texto else "")
 
 
@@ -169,23 +189,20 @@ def _json(**datos):
     return json.dumps(datos, ensure_ascii=False)
 
 
+# ---------------------------------------------------------------- FFmpeg
+
 def _entorno_ffmpeg(ruta_ffmpeg):
-    global _RUTA_FFMPEG
-    if not ruta_ffmpeg:
-        return
-    _RUTA_FFMPEG = ruta_ffmpeg
+    """libffmpeg.so depende de libc++_shared.so, que va en la misma carpeta de
+    librerías nativas. Un ejecutable lanzado como proceso no busca ahí por sí
+    solo, así que se agrega a LD_LIBRARY_PATH (lo heredan tidaler y python-ffmpeg)."""
     carpeta = os.path.dirname(ruta_ffmpeg)
-    actual_ld = os.environ.get("LD_LIBRARY_PATH", "")
-    if carpeta not in actual_ld.split(":"):
-        os.environ["LD_LIBRARY_PATH"] = carpeta + (":" + actual_ld if actual_ld else "")
-    actual_path = os.environ.get("PATH", "")
-    if carpeta not in actual_path.split(":"):
-        os.environ["PATH"] = carpeta + (":" + actual_path if actual_path else "")
-    os.environ["FFMPEG_BINARY"] = ruta_ffmpeg
-    os.environ["IMAGEIO_FFMPEG_EXE"] = ruta_ffmpeg
+    actual = os.environ.get("LD_LIBRARY_PATH", "")
+    if carpeta not in actual.split(":"):
+        os.environ["LD_LIBRARY_PATH"] = carpeta + (":" + actual if actual else "")
 
 
 def probar_ffmpeg(ruta_ffmpeg):
+    """Prueba el binario FFmpeg y devuelve su versión."""
     if not os.path.isfile(ruta_ffmpeg):
         return "❌ Error: No se encontró libffmpeg.so en la ruta especificada."
     _entorno_ffmpeg(ruta_ffmpeg)
@@ -201,6 +218,8 @@ def probar_ffmpeg(ruta_ffmpeg):
 
 
 def configurar_herramientas(ffmpeg_path):
+    """Configura tidaler (calidad, FFmpeg y extracción de FLAC). La carpeta de
+    destino se fija por trabajo, no aquí."""
     _entorno_ffmpeg(ffmpeg_path)
 
     def _config():
@@ -210,7 +229,6 @@ def configurar_herramientas(ffmpeg_path):
             ("path_binary_ffmpeg", ffmpeg_path),
             ("extract_flac", "True"),
             ("quality_audio", "HI_RES_LOSSLESS"),
-            ("download_dolby_atmos", "True"),
         ):
             settings.set_option(clave, valor)
         settings.save()
@@ -219,52 +237,29 @@ def configurar_herramientas(ffmpeg_path):
     return "Herramientas configuradas con FFmpeg." if ok else _formatear(ok, texto)
 
 
-# ---------------------------------------------------------------- Logins TIDAL (Device Flow + TV)
+# ---------------------------------------------------------------- Logins
 
-_tidal_pendiente = None
-
-
-def _guardar_token_tidal(session):
-    os.makedirs(os.path.dirname(RUTA_TOKEN_TIDAL), exist_ok=True)
-    datos = {
-        "flujo": "device",
-        "token_type": getattr(session, "token_type", None) or "Bearer",
-        "access_token": getattr(session, "access_token", None),
-        "refresh_token": getattr(session, "refresh_token", None),
-        "expiry_time": getattr(session, "expiry_time", None),
-    }
-    temporal = RUTA_TOKEN_TIDAL + ".tmp"
-    with open(temporal, "w", encoding="utf-8") as f:
-        json.dump(datos, f)
-    os.replace(temporal, RUTA_TOKEN_TIDAL)
-
-
-def _leer_token_tidal():
-    try:
-        with open(RUTA_TOKEN_TIDAL, encoding="utf-8") as f:
-            d = json.load(f)
-        if d.get("access_token") and d.get("flujo") == "device":
-            return d
-    except (OSError, ValueError):
-        pass
-    return None
+_tidal_pendiente = None  # sesión TIDAL entre el paso 1 (enlace) y el 2 (URL "Oops")
 
 
 def _cargar_sesion_tidal(tidal):
-    tidal.is_pkce = False
-    d = _leer_token_tidal()
-    if not d or not d.get("access_token"):
+    """1.2: carga el token guardado de TIDAL. Devuelve (ok, motivo).
+
+    Reemplaza a Tidal.login_token() de tidaler por dos fallas que dejaban a la app "sin sesión":
+    - Tidal es un singleton: decide UNA sola vez por proceso si hay token (token_from_storage). Si la
+      primera vez no lo había, un login posterior nunca se veía hasta cerrar la app. Aquí se relee el
+      archivo cada vez.
+    - Si validar el token fallaba por la red (un corte de Wi-Fi), tidaler BORRABA el token. Aquí un
+      error de red no toca nada: solo se informa.
+    """
+    tidal.is_pkce = True
+    if not tidal.read(tidal.file_path) or not getattr(tidal.data, "access_token", None):
         tidal.token_from_storage = False
-        return False, "No hay sesión de TIDAL con Device Flow. Pulsa 'Login en TIDAL' con el campo vacío."
+        return False, "No hay sesión guardada de TIDAL. Haz login en Ajustes."
     tidal.token_from_storage = True
+    d = tidal.data
     try:
-        ok = tidal.session.load_oauth_session(
-            d.get("token_type") or "Bearer",
-            d.get("access_token"),
-            d.get("refresh_token"),
-            d.get("expiry_time"),
-            is_pkce=False,
-        )
+        ok = tidal.session.load_oauth_session(d.token_type, d.access_token, d.refresh_token, d.expiry_time, is_pkce=True)
     except Exception as e:
         codigo = getattr(getattr(e, "response", None), "status_code", None)
         if codigo in (400, 401, 403):
@@ -273,100 +268,47 @@ def _cargar_sesion_tidal(tidal):
                        "la sesión guardada se conserva.")
     if not ok:
         return False, "TIDAL rechazó la sesión guardada (expiró o se cerró). Vuelve a hacer login en Ajustes."
-    if getattr(tidal.session, "access_token", None) and tidal.session.access_token != d.get("access_token"):
+    # Si tidalapi renovó el token al validarlo, se guarda el nuevo
+    if tidal.session.access_token and tidal.session.access_token != d.access_token:
         with contextlib.suppress(Exception):
-            _guardar_token_tidal(tidal.session)
+            tidal.token_persist()
     return True, ""
 
 
-def _credenciales_device(tidal):
-    cid = TV_CLIENT_ID
-    sec = ""
-    try:
-        from tidaler import constants as C
-        tv = getattr(C, "TV_CLIENT_ID", None)
-        if tv:
-            cid = tv
-        sec = (getattr(C, "TV_CLIENT_SECRET", None)
-               or getattr(C, "ATMOS_CLIENT_SECRET", None)
-               or "")
-    except Exception:
-        pass
-    return cid, sec
-
-
 def login_tidal(url_oops=""):
-    entrada = (url_oops or "").strip()
+    """Login PKCE en dos pasos.
+
+    1) Con el campo vacío: devuelve el enlace de login (o avisa si ya hay sesión).
+    2) Con la URL de la página "Oops" pegada: completa el login y guarda el token.
+    """
+    url_oops = (url_oops or "").strip()
 
     def _paso():
         global _tidal_pendiente
-        import requests
         from tidaler.config import Settings, Tidal
 
-        if _tidal_pendiente and (_tidal_pendiente.get("esperando") or entrada):
-            p = _tidal_pendiente
-            datos = {
-                "client_id": p["client_id"],
-                "device_code": p["device_code"],
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                "scope": "r_usr w_usr w_sub",
-            }
-            if p.get("client_secret"):
-                datos["client_secret"] = p["client_secret"]
-            r = requests.post("https://auth.tidal.com/v1/oauth2/token", data=datos, timeout=30)
-            d = r.json() if r.content else {}
-            if d.get("access_token"):
-                tidal = p["tidal"]
-                tidal.is_pkce = False
-                ok = tidal.session.load_oauth_session(
-                    d.get("token_type") or "Bearer",
-                    d["access_token"],
-                    d.get("refresh_token"),
-                    time.time() + int(d.get("expires_in", 3600)),
-                    is_pkce=False,
-                )
-                if not ok:
-                    raise RuntimeError("TIDAL no aceptó el token de dispositivo.")
-                with contextlib.suppress(Exception):
-                    if hasattr(tidal, "login_finalize"):
-                        tidal.login_finalize()
-                with contextlib.suppress(Exception):
-                    if hasattr(tidal, "token_persist"):
-                        tidal.token_persist()
-                _guardar_token_tidal(tidal.session)
+        if "code=" not in url_oops:
+            tidal = Tidal(Settings())
+            if _cargar_sesion_tidal(tidal)[0]:
                 _tidal_pendiente = None
-                return "Login en TIDAL correcto (Device Flow, TV). Token guardado."
-            error = d.get("error") or d.get("error_description") or ""
-            if error in ("authorization_pending", "slow_down") or "pending" in str(error).lower():
-                return ("⏳ Aún no autorizaste en TIDAL. Abre el enlace, completa el paso y vuelve a pulsar "
-                        "'Login en TIDAL'.")
-            raise RuntimeError(f"TIDAL no entregó el token: {error or d}")
+                return "Ya tienes una sesión válida en TIDAL."
+            _tidal_pendiente = tidal
+            return (
+                "1. Abre este enlace e inicia sesión en TIDAL:\n\n"
+                f"{tidal.session.pkce_login_url()}\n\n"
+                "2. Te llevará a una página 'Oops'. Copia la URL completa de esa página, "
+                "pégala en el campo de token y vuelve a pulsar 'Login en TIDAL'."
+            )
 
-        tidal = Tidal(Settings())
-        if _cargar_sesion_tidal(tidal)[0]:
-            _tidal_pendiente = None
-            return "Ya tienes una sesión válida en TIDAL (Device Flow)."
-        cid, sec = _credenciales_device(tidal)
-        datos = {"client_id": cid, "scope": "r_usr w_usr w_sub"}
-        r = requests.post("https://auth.tidal.com/v1/oauth2/device_authorization", data=datos, timeout=30)
-        d = r.json() if r.content else {}
-        if not d.get("deviceCode"):
-            raise RuntimeError(f"TIDAL no inició el login por dispositivo: {d}")
-        _tidal_pendiente = {
-            "esperando": True,
-            "tidal": tidal,
-            "device_code": d["deviceCode"],
-            "client_id": cid,
-            "client_secret": sec,
-        }
-        url = d.get("verificationUriComplete") or d.get("verificationUri") or "https://link.tidal.com"
-        codigo = d.get("userCode") or ""
-        return (
-            "1. Abre este enlace en el navegador e inicia sesión en TIDAL:\n\n"
-            f"{url}\n\n"
-            + (f"2. Si te pide un código, es: {codigo}\n\n" if codigo else "")
-            + "3. Cuando TIDAL confirme el inicio de sesión, vuelve aquí y pulsa otra vez 'Login en TIDAL'."
-        )
+        if _tidal_pendiente is None:
+            raise RuntimeError("Primero pulsa 'Login en TIDAL' con el campo vacío para obtener el enlace.")
+        tidal = _tidal_pendiente
+        token = tidal.session.pkce_get_auth_token(url_oops)
+        tidal.session.process_auth_token(token, is_pkce_token=True)
+        if not tidal.login_finalize():
+            raise RuntimeError("TIDAL no aceptó el login. Repite el paso 1.")
+        _tidal_pendiente = None
+        return "Login en TIDAL correcto. Token guardado."
 
     mensaje = {}
     ok, texto = _capturar(lambda: mensaje.setdefault("m", _paso()))
@@ -374,25 +316,29 @@ def login_tidal(url_oops=""):
 
 
 def _tidal_conectado():
+    """(ok, motivo) de la sesión de TIDAL guardada."""
     from tidaler.config import Settings, Tidal
     r = {}
     _capturar(lambda: r.setdefault("r", _cargar_sesion_tidal(Tidal(Settings()))))
     return r.get("r", (False, "No se pudo revisar la sesión de TIDAL."))
 
 
-# ---------------------------------------------------------------- Qobuz
-
 _QOBUZ_LISTO = False
 _LOCK_QOBUZ = threading.Lock()
 
 
 def _preparar_qobuz():
+    """qobuz-cli fue hecho para descargar de a una: usa UNA conexión aiohttp global y un candado
+    asyncio compartido. Con varias descargas a la vez (cada una en su hilo y su propio ciclo asyncio)
+    la primera que termina cierra la conexión de las demás y fallan. Se reemplazan por una
+    conexión por hilo y un candado entre hilos. Debe correr antes de importar qobuz_cli.cli.app."""
     global _QOBUZ_LISTO
     with _LOCK_QOBUZ:
         if _QOBUZ_LISTO:
             return
         import aiohttp
         import qobuz_cli.media.downloader as d
+
         propio = threading.local()
 
         async def get_connection_pool(max_workers=8):
@@ -432,6 +378,7 @@ def _preparar_qobuz():
 def login_qobuz(token):
     token = (token or "").strip()
     if not token:
+        # qobuz-cli acepta un token vacío y lo guarda; después la descarga falla
         return "❌ Pega tu token de Qobuz en el campo de token antes de pulsar 'Login en QOBUZ'."
     _preparar_qobuz()
     from qobuz_cli.cli.app import app
@@ -439,21 +386,26 @@ def login_qobuz(token):
     return _formatear(ok, texto)
 
 
-# ---------------------------------------------------------------- Trabajos
+# ---------------------------------------------------------------- Trabajos de descarga
 
 _LOCK_CWD = threading.Lock()
 _DISCO = re.compile(r"^(?:cd|disc|disco|disk)\s*\d+$", re.I)
 _URL = re.compile(r"https?://[^\s\"'<>]*(?:tidal\.com|qobuz\.com)[^\s\"'<>]*", re.I)
-_ESTADO = {}
+
+# Estado vivo de cada trabajo (para la barra de avance y para cancelar)
+_ESTADO = {}            # id -> {"fase", "total", "cancelado", "abortar"(Event)}
 _LOCK_ESTADO = threading.Lock()
 
 
 def servicio_de(url):
+    """'tidal', 'qobuz' o '' según la URL."""
     u = (url or "").lower()
     return "tidal" if "tidal.com" in u else "qobuz" if "qobuz.com" in u else ""
 
 
 def normalizar_url(texto):
+    """Saca el enlace de un texto compartido ("Escucha X en … https://tidal.com/album/1/u")
+    y le quita lo que sobra: parámetros (?…), anclas (#…) y el /u final de TIDAL."""
     m = _URL.search(texto or "")
     if not m:
         return ""
@@ -473,6 +425,8 @@ def _ficha(id_trabajo):
 
 
 def _guardar_ficha(id_trabajo, ficha):
+    """Escribe la ficha completa o no la toca. Escrita directo, si Android cerraba la app a la mitad quedaba ilegible y
+    listar_pendientes borraba el álbum al volver a abrir."""
     temporal = _ficha(id_trabajo) + ".tmp"
     with open(temporal, "w", encoding="utf-8") as f:
         json.dump(ficha, f, ensure_ascii=False)
@@ -483,7 +437,7 @@ def _guardar_ficha(id_trabajo, ficha):
 
 def _preparar_pendientes():
     os.makedirs(RUTA_PENDIENTES, exist_ok=True)
-    nomedia = os.path.join(RUTA_PENDIENTES, ".nomedia")
+    nomedia = os.path.join(RUTA_PENDIENTES, ".nomedia")  # los reproductores no indexan lo pendiente
     if not os.path.exists(nomedia):
         open(nomedia, "w").close()
 
@@ -497,6 +451,7 @@ def _archivos_audio(carpeta):
 
 
 def _carpeta_album(archivos, raiz):
+    """Carpeta que conviene abrir en el Separador: la del álbum (sobre sus CD1/Disc 1) o la común."""
     dirs = set()
     for a in archivos:
         d = os.path.dirname(a)
@@ -514,19 +469,22 @@ def _cancelado(id_trabajo):
 
 
 def progreso(id_trabajo):
+    """JSON para la barra: fase, pistas listas, total esperado, porcentaje y MB."""
     e = dict(_ESTADO.get(id_trabajo, {}))
     carpeta = _carpeta_trabajo(id_trabajo)
     archivos = list(_archivos_audio(carpeta)) if os.path.isdir(carpeta) else []
     mb = sum(os.path.getsize(a) for a in archivos if os.path.exists(a)) / 1048576
     total = e.get("total") or 0
     hechos = len(archivos)
-    pct = min(99, int(hechos * 100 / total)) if total else -1
+    pct = min(99, int(hechos * 100 / total)) if total else -1   # -1: sin total conocido (barra indeterminada)
     if e.get("fase") in ("Validando calidad", "Listo"):
         pct = 100
     return _json(fase=e.get("fase", ""), hechos=hechos, total=total, porcentaje=pct, mb=round(mb, 1))
 
 
 def cancelar(id_trabajo):
+    """Marca el trabajo como cancelado. TIDAL se detiene en la siguiente pista; Qobuz no se puede
+    interrumpir a la mitad, pero al terminar su resultado se descarta y la carpeta se borra."""
     _fase(id_trabajo, cancelado=True, fase="Cancelado")
     ev = _ESTADO.get(id_trabajo, {}).get("abortar")
     if ev is not None:
@@ -535,9 +493,10 @@ def cancelar(id_trabajo):
     return "Descarga cancelada."
 
 
-# ---------------------------------------------------------------- Origen
+# ---------------------------------------------------------------- Origen: qué ofrece el servicio
 
 def _hz(valor):
+    """Qobuz da la frecuencia en kHz (44.1, 192.0); TIDAL en Hz."""
     try:
         v = float(valor)
     except (TypeError, ValueError):
@@ -553,7 +512,10 @@ def _formato(bits, hz):
 
 
 def _origen_qobuz(url):
+    """Pistas del álbum o canción con su calidad máxima en Qobuz, la cuenta y lo que Qobuz
+    entrega de verdad a esta cuenta (para explicar si baja a 16/44.1)."""
     import asyncio
+
     _preparar_qobuz()
     from qobuz_cli.api.client import QobuzAPIClient
     from qobuz_cli.cli.app import CONFIG_FILE
@@ -598,36 +560,13 @@ def _origen_qobuz(url):
 def _sesion_tidal():
     from tidaler.config import Settings, Tidal
     import tidalapi
-
-    settings = Settings()
-    for clave, valor in (
-        ("download_dolby_atmos", "True"),
-        ("extract_flac", "True"),
-        ("quality_audio", "HI_RES_LOSSLESS"),
-    ):
-        with contextlib.suppress(Exception):
-            settings.set_option(clave, valor)
-    with contextlib.suppress(Exception):
-        settings.save()
-
-    tidal = Tidal(settings)
-    tidal.is_pkce = False
+    tidal = Tidal(Settings())
     ok, motivo = _cargar_sesion_tidal(tidal)
     if not ok:
         raise RuntimeError(motivo)
-
+    # Siempre la máxima (MAX: hasta 24/192), sin depender del archivo de ajustes de tidaler
     tidal.session.audio_quality = tidalapi.Quality.hi_res_lossless
-    with contextlib.suppress(Exception):
-        tidal.settings.data.quality_audio = tidalapi.Quality.hi_res_lossless
-    for clave, valor in (
-        ("download_dolby_atmos", "True"),
-        ("extract_flac", "True"),
-        ("quality_audio", "HI_RES_LOSSLESS"),
-    ):
-        with contextlib.suppress(Exception):
-            tidal.settings.set_option(clave, valor)
-    with contextlib.suppress(Exception):
-        tidal.settings.save()
+    tidal.settings.data.quality_audio = tidalapi.Quality.hi_res_lossless
     return tidal
 
 
@@ -648,31 +587,25 @@ def _pistas_tidal(url):
 
 
 def _solo_atmos(pista):
+    """True si TIDAL ofrece esta pista solo en Dolby Atmos (los álbumes Atmos suelen ser una edición aparte)."""
     modos = [str(m) for m in getattr(pista, "audio_modes", None) or []]
     return "DOLBY_ATMOS" in modos and "STEREO" not in modos
 
 
-def _tiene_atmos(pista):
-    modos = [str(m) for m in getattr(pista, "audio_modes", None) or []]
-    return "DOLBY_ATMOS" in modos
-
-
-AVISO_ATMOS = ("La app pidió Dolby Atmos (download_dolby_atmos activo), pero TIDAL no lo entregó a tu cuenta "
-               "o la sesión; se descargó en estéreo sin pérdida o falló Atmos con 4005. Revisa tu suscripción "
-               "de TIDAL HiFi Plus/Atmos o usa el enlace de la edición estéreo.")
+AVISO_ATMOS = "Este enlace es de la edición Dolby Atmos; la app descarga su versión estéreo."
 
 
 def _origen_tidal(url, con_calidad):
+    """Pistas de TIDAL; con_calidad=True consulta además el formato real de cada una (1 llamada por pista)."""
     pistas, sesion = _pistas_tidal(url)
     if pistas is None:
         return None
     datos = []
     entrega = collections.Counter()
-    fallo = ""
+    fallo = ""      # por qué no se supo la calidad (el primer error)
     for t in pistas[:80]:
         d = dict(disco=int(getattr(t, "volume_num", 1) or 1), pista=int(getattr(t, "track_num", 0) or 0),
-                 titulo=getattr(t, "name", "") or "", bits=0, hz=0,
-                 atmos=_solo_atmos(t), tiene_atmos=_tiene_atmos(t))
+                 titulo=getattr(t, "name", "") or "", bits=0, hz=0, atmos=_solo_atmos(t))
         if con_calidad:
             try:
                 st = t.get_stream()
@@ -692,9 +625,10 @@ def _origen(servicio, url, con_calidad=True):
         return dict(error=_sin_claves(e))
 
 
-# ---------------------------------------------------------------- Validación
+# ---------------------------------------------------------------- Validación de calidad
 
 def _medir(ruta):
+    """(bits, hz) reales del archivo descargado."""
     try:
         from mutagen import File as MFile
         f = MFile(ruta)
@@ -705,30 +639,16 @@ def _medir(ruta):
 
 
 def _codec_estereo(ruta):
+    """«FLAC» o «AAC» si el archivo es estéreo común; "" si es E-AC-3 o AC-4 (los que llevan Atmos) o no se sabe."""
     try:
         from mutagen import File as MFile
         f = MFile(ruta)
         if type(f).__name__ == "FLAC":
             return "FLAC"
         codec = str(getattr(getattr(f, "info", None), "codec", "") or "").lower()
-        if any(p in codec for p in ("ec-3", "eac3", "ec3", "ac-4", "ac4")):
-            return ""
         return "AAC" if codec.startswith("mp4a") else codec.upper() if codec in ("flac", "alac") else ""
     except Exception:
         return ""
-
-
-def _es_atmos(ruta):
-    ext = os.path.splitext(ruta)[1].lower()
-    if ext in (".ec3", ".eac3", ".ac4"):
-        return True
-    try:
-        from mutagen import File as MFile
-        f = MFile(ruta)
-        codec = str(getattr(getattr(f, "info", None), "codec", "") or "").lower()
-        return any(p in codec for p in ("ec-3", "eac3", "ec3", "ac-4", "ac4"))
-    except Exception:
-        return False
 
 
 def _num(valor):
@@ -737,6 +657,9 @@ def _num(valor):
 
 
 def _validar(servicio, url, archivos, origen=None):
+    """Compara cada archivo con la calidad que ofrece el servicio para esa pista.
+    Devuelve dict(estado='igual'|'menor'|'sin_datos'|'sin_comparar', resumen, detalle). «sin_datos»: el enlace no se
+    puede comparar (playlist, artista o mix). «sin_comparar»: debía compararse y no se pudo; Cola.kt no la importa sola."""
     atmos = {(p["disco"], p["pista"]) for p in (origen or {}).get("pistas", []) if p.get("atmos")}
     if origen is None or (servicio == "tidal" and not any(p.get("bits") for p in origen.get("pistas", []))):
         origen = _origen(servicio, url, con_calidad=True)
@@ -747,26 +670,26 @@ def _validar(servicio, url, archivos, origen=None):
         bits, hz = _medir(a)
         medidas.append(dict(nombre=os.path.basename(a), disco=_num(t.get("discnumber")) or 1,
                             pista=_num(t.get("tracknumber")), titulo=t.get("title", ""), bits=bits, hz=hz))
-    formatos = collections.Counter(
-        "Dolby Atmos" if _es_atmos(a) else _formato(m["bits"], m["hz"])
-        for m, a in zip(medidas, archivos)
-    )
+    formatos = collections.Counter(_formato(m["bits"], m["hz"]) for m in medidas)
     obtenido = ", ".join(f"{n}× {f}" if len(formatos) > 1 else f for f, n in formatos.most_common())
 
+    # Una pista que existe SOLO en Atmos llega en estéreo: en FLAC sin pérdida (24/48 en la prueba de Den, 24-12-2026) o en
+    # AAC, con pérdida. No es lo que ofrece el enlace, así que decide Den; pero solo el AAC es «menos calidad».
+    # Las que existen en estéreo Y en Atmos no entran aquí: se comparan como cualquier otra.
     estereo = [(m["nombre"], c) for m, a in zip(medidas, archivos)
-               if (m["disco"], m["pista"]) in atmos and not _es_atmos(a) and (c := _codec_estereo(a))]
+               if (m["disco"], m["pista"]) in atmos and (c := _codec_estereo(a))]
     if estereo:
         aac = sum(c == "AAC" for _, c in estereo)
         detalle = "\n".join(f"{n}: {c} estéreo (origen Dolby Atmos)" for n, c in estereo[:30])
         if aac:
             return dict(estado="menor", detalle=detalle,
                         resumen=f"✖ {aac} de {len(medidas)} pista(s) llegaron en AAC, con pérdida. {AVISO_ATMOS}")
-        if len(medidas) >= (origen or {}).get("total", 0):
+        if len(medidas) >= (origen or {}).get("total", 0):      # si faltan pistas, lo dice la revisión de más abajo
             return dict(estado="sin_comparar", detalle=detalle,
                         resumen=f"⚠ {AVISO_ATMOS} Llegó sin pérdida ({obtenido}). Impórtala si te sirve.")
 
     if not origen or origen.get("error") or not origen.get("pistas"):
-        if origen is not None:
+        if origen is not None:      # se puede comparar, pero falló la consulta: que no se importe sola
             return dict(estado="sin_comparar", detalle="",
                         resumen=f"⚠ Descargado en {obtenido}, sin validar: {origen.get('error') or 'el servicio no entregó la lista de pistas'}."
                                 " Pulsa Validar para reintentar.")
@@ -776,11 +699,8 @@ def _validar(servicio, url, archivos, origen=None):
     por_num = {(p["disco"], p["pista"]): p for p in origen["pistas"]}
     por_titulo = {_flexible(p["titulo"]): p for p in origen["pistas"]}
     menores, iguales, sin_ref = [], 0, 0
-    for m, a in zip(medidas, archivos):
+    for m in medidas:
         p = por_num.get((m["disco"], m["pista"])) or por_titulo.get(_flexible(m["titulo"]))
-        if _es_atmos(a):
-            iguales += 1
-            continue
         if not p or not p.get("bits"):
             sin_ref += 1
             continue
@@ -804,7 +724,7 @@ def _validar(servicio, url, archivos, origen=None):
         elif servicio == "tidal":
             ses = origen.get("sesion") or {}
             causa = (f" TIDAL informa {origen.get('entrega') or '?'} para estas pistas;"
-                     f" sesión pedida: {ses.get('calidad', '?')}, login PKCE: {'sí' if ses.get('pkce') else 'no (Device TV)'}."
+                     f" sesión pedida: {ses.get('calidad', '?')}, login PKCE: {'sí' if ses.get('pkce') else 'no (vuelve a hacer login)'}."
                      " Si el origen dice 24 bits y llegó 16/44.1, la descarga no aplicó la calidad máxima: reintenta desde cero.")
         return dict(estado="menor",
                     resumen=f"✖ {len(menores)} de {len(medidas)} pista(s) por debajo del origen "
@@ -816,6 +736,7 @@ def _validar(servicio, url, archivos, origen=None):
                     resumen=f"✖ Faltan {faltan} de {origen['total']} pista(s); las {len(medidas)} descargadas"
                             f" {resto} ({obtenido or '—'}). Reintenta desde cero.")
     if not iguales:
+        # Antes decía «✔ 0 pista(s) idénticas… N sin referencia» y se importaba sola
         nombre = "Qobuz" if servicio == "qobuz" else "TIDAL"
         if any(p.get("bits") for p in origen["pistas"]):
             motivo = f"las pistas descargadas no calzan con la lista de {nombre}"
@@ -833,6 +754,7 @@ def _validar(servicio, url, archivos, origen=None):
 # ---------------------------------------------------------------- Descarga
 
 def _causa(e):
+    """Texto corto de un error de red o de TIDAL, sin la URL (lleva el id de la sesión)."""
     resp = getattr(e, "response", None)
     if resp is None:
         resp = getattr(getattr(e, "__cause__", None), "response", None)
@@ -848,6 +770,9 @@ def _causa(e):
 
 
 class _RegistroTidal:
+    """Junta los errores de tidaler, que baja cada pista en hilos propios: lo que imprimían esos hilos no llegaba a la
+    tarjeta (se veía solo «Finished list…») y tidaler no dice la causa."""
+
     def __init__(self):
         self._candado = threading.Lock()
         self.lineas = []
@@ -874,264 +799,54 @@ class _RegistroTidal:
         self._anotar(f"✗ {valor}" + (f" {_causa(e)}" if e is not None else ""))
 
 
-def _resolver_cli(candidatos):
-    """Localiza el objeto CLI (Typer/Click) entre posibles rutas de módulo y nombres de atributo."""
-    for mod_nombre, attrs in candidatos:
-        try:
-            mod = importlib.import_module(mod_nombre)
-        except Exception:
-            continue
-        for attr in attrs:
-            obj = getattr(mod, attr, None)
-            if callable(obj):
-                return obj
-    return None
-
-
-def _parchear_dataclass_wizard():
-    """Inyecta Pattern en dataclass_wizard y sus submódulos si falta (tidal-wave lo importa)."""
-    try:
-        import dataclass_wizard as dw
-    except Exception:
-        return
-    if not hasattr(dw, "Pattern"):
-        with contextlib.suppress(Exception):
-            dw.Pattern = re.Pattern
-    with contextlib.suppress(Exception):
-        path = getattr(dw, "__path__", [])
-        for info in pkgutil.walk_packages(path, prefix="dataclass_wizard."):
-            try:
-                mod = importlib.import_module(info.name)
-                if mod is not None and not hasattr(mod, "Pattern"):
-                    mod.Pattern = getattr(dw, "Pattern", re.Pattern)
-            except Exception:
-                pass
-
-
-def _sincronizar_tokens_externos():
-    """Inyecta el token Device Flow guardado en token_motor.json hacia ~/.tiddl y tidal-wave."""
-    d = _leer_token_tidal()
-    if not d or not d.get("access_token"):
-        return
-
-    home = os.environ["HOME"]
-    expira = int(d.get("expiry_time") or (time.time() + 3600))
-
-    dir_tiddl = os.path.join(home, ".tiddl")
-    os.makedirs(dir_tiddl, exist_ok=True)
-    with open(os.path.join(dir_tiddl, "auth.json"), "w", encoding="utf-8") as f:
-        json.dump({
-            "token": d["access_token"],
-            "refresh_token": d.get("refresh_token") or "",
-            "expires": expira,
-            "client_id": TV_CLIENT_ID,
-        }, f)
-
-    dir_tw = os.path.join(home, ".config", "tidal-wave")
-    os.makedirs(dir_tw, exist_ok=True)
-    with open(os.path.join(dir_tw, "session.json"), "w", encoding="utf-8") as f:
-        json.dump({
-            "token_type": d.get("token_type") or "Bearer",
-            "access_token": d["access_token"],
-            "refresh_token": d.get("refresh_token") or "",
-            "expiry_time": expira,
-        }, f)
-
-
-def _archivos_validos(archivos, exigir_atmos):
-    if not archivos:
-        return False
-    if not exigir_atmos:
-        return True
-    return any(_es_atmos(a) for a in archivos)
-
-
-def _descargar_tidal(id_trabajo, url, carpeta, abortar, origen=None):
+def _descargar_tidal(url, carpeta, abortar):
     from types import SimpleNamespace
+
     from rich.progress import Progress
     from tidaler import cli
     from tidaler.config import HandlingApp, Settings
     from tidaler.constants import CTX_TIDAL
     from tidaler.download import Download
 
-    if _RUTA_FFMPEG:
-        _entorno_ffmpeg(_RUTA_FFMPEG)
-    _parchear_dataclass_wizard()
-    _sincronizar_tokens_externos()
-
-    exigir_atmos = bool(origen and any(p.get("atmos") or p.get("tiene_atmos") for p in origen.get("pistas", [])))
-
-    def _intento_tiddl_atmos():
-        """Intento 1: tiddl ejecutado in-process forzando Dolby Atmos."""
-        try:
-            tiddl_app = _resolver_cli([
-                ("tiddl.cli", ("cli", "app")),
-                ("tiddl.cli.cli", ("cli", "app")),
-                ("tiddl.cli.app", ("app", "cli")),
-                ("tiddl.__main__", ("app", "cli")),
-                ("tiddl.main", ("app", "cli")),
-            ])
-            if tiddl_app is None:
-                return False, "tiddl atmos: módulo CLI no encontrado (se buscó cli/app)", [], True
-
-            for flag_ruta in ("-p", "-o"):
-                shutil.rmtree(carpeta, ignore_errors=True)
-                os.makedirs(carpeta, exist_ok=True)
-                try:
-                    tiddl_app(
-                        args=["download", "-q", "max", "-da", "only", flag_ruta, str(carpeta), url],
-                        prog_name="tiddl",
-                        standalone_mode=False,
-                    )
-                    break
-                except SystemExit as e:
-                    if e.code in (0, None):
-                        break
-                    if flag_ruta == "-p":
-                        continue
-                    return False, f"tiddl atmos salió con código {e.code}", [], True
-                except Exception as e:
-                    if flag_ruta == "-p" and ("no such option" in str(e).lower() or "unrecognized" in str(e).lower()):
-                        continue
-                    raise
-
-            archivos = list(_archivos_audio(carpeta))
-            if not _archivos_validos(archivos, exigir_atmos):
-                return False, "tiddl atmos: sin archivos Atmos válidos", archivos, True
-            return True, "", archivos, False
-        except Exception as e:
-            return False, f"tiddl atmos: {e}", [], True
-
-    def _intento_tidal_wave_atmos():
-        """Intento 2: tidal-wave ejecutado in-process forzando Dolby Atmos."""
-        try:
-            _parchear_dataclass_wizard()
-            tw_app = _resolver_cli([
-                ("tidal_wave.main", ("app", "cli")),
-                ("tidal_wave.cli", ("app", "cli")),
-                ("tidal_wave.__main__", ("app", "cli")),
-                ("tidal_wave", ("app", "cli")),
-            ])
-            if tw_app is None:
-                return False, "tidal-wave atmos: módulo CLI no encontrado o falló al importar", [], True
-
-            try:
-                tw_app(
-                    args=["-f", "atmos", "-o", str(carpeta), url],
-                    prog_name="tidal-wave",
-                    standalone_mode=False,
-                )
-            except SystemExit as e:
-                if e.code not in (0, None):
-                    return False, f"tidal-wave atmos salió con código {e.code}", [], True
-
-            archivos = list(_archivos_audio(carpeta))
-            if not _archivos_validos(archivos, exigir_atmos):
-                return False, "tidal-wave atmos: sin archivos Atmos válidos", archivos, True
-            return True, "", archivos, False
-        except Exception as e:
-            return False, f"tidal-wave atmos: {e}", [], True
-
-    def _intento_tidal_dl_ng_atmos():
-        """Intento 3: tidal-dl-ng con switch_to_atmos_session."""
-        try:
-            tidal = _sesion_tidal()
-            with contextlib.suppress(Exception):
-                if hasattr(tidal, "switch_to_atmos_session"):
-                    tidal.switch_to_atmos_session()
-            settings = Settings()
-            settings.set_option("download_dolby_atmos", "True")
-            settings.save()
-            handling = HandlingApp()
-            registro = _RegistroTidal()
-            dl = Download(
-                tidal_obj=tidal,
-                skip_existing=False,
-                path_base=carpeta,
-                fn_logger=registro,
-                progress=Progress(auto_refresh=False),
-                progress_overall=Progress(auto_refresh=False),
-                event_abort=abortar,
-                event_run=handling.event_run,
-            )
-            cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
-            texto = "\n".join(registro.lineas)
-            archivos = list(_archivos_audio(carpeta))
-            fallo_4005 = "4005" in texto or "Asset is not ready" in texto
-            if fallo_4005 or not _archivos_validos(archivos, exigir_atmos):
-                return False, texto or "tidal-dl-ng atmos: sin archivos Atmos válidos", archivos, True
-            return True, texto, archivos, False
-        except Exception as e:
-            return False, f"tidal-dl-ng atmos: {e}", [], True
-
-    def _intento_flac_full():
-        """Intento 4: FLAC máxima calidad (sin Atmos)."""
-        try:
-            tidal = _sesion_tidal()
-            settings = Settings()
-            settings.set_option("download_dolby_atmos", "False")
-            settings.set_option("quality_audio", "HI_RES_LOSSLESS")
-            settings.save()
-            handling = HandlingApp()
-            registro = _RegistroTidal()
-            dl = Download(
-                tidal_obj=tidal,
-                skip_existing=False,
-                path_base=carpeta,
-                fn_logger=registro,
-                progress=Progress(auto_refresh=False),
-                progress_overall=Progress(auto_refresh=False),
-                event_abort=abortar,
-                event_run=handling.event_run,
-            )
-            cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
-            texto = "\n".join(registro.lineas)
-            archivos = list(_archivos_audio(carpeta))
-            if not archivos:
-                return False, texto or "FLAC fallback: sin archivos", [], True
-            return True, texto, archivos, False
-        except Exception as e:
-            return False, f"FLAC fallback: {e}", [], True
-
-    # --- Secuencia de intentos ---
-    intentos = [
-        ("tiddl (Atmos)", _intento_tiddl_atmos),
-        ("tidal-wave (Atmos)", _intento_tidal_wave_atmos),
-        ("tidal-dl-ng (Atmos)", _intento_tidal_dl_ng_atmos),
-        ("FLAC Hi-Res", _intento_flac_full),
-    ]
-
-    errores_intentos = []
-    for nombre, funcion in intentos:
-        if _cancelado(id_trabajo):
-            return False
-        shutil.rmtree(carpeta, ignore_errors=True)
-        os.makedirs(carpeta, exist_ok=True)
-        ok, texto, archivos, fallo = funcion()
-        if ok and archivos and not fallo:
-            if texto:
-                print(f"[{nombre}] {texto}")
-            return ok
-        if texto:
-            errores_intentos.append(f"[{nombre}] {texto}")
-
-    if errores_intentos:
-        print("\n".join(errores_intentos))
-    return False
+    settings = Settings()
+    tidal = _sesion_tidal()
+    handling = HandlingApp()
+    progreso_rich = Progress(auto_refresh=False)
+    registro = _RegistroTidal()
+    dl = Download(
+        tidal_obj=tidal,
+        skip_existing=False,          # siempre desde cero dentro de la carpeta del trabajo
+        path_base=carpeta,            # cada trabajo con su propia carpeta: permite descargas simultáneas
+        fn_logger=registro,
+        progress=progreso_rich,
+        progress_overall=Progress(auto_refresh=False),
+        event_abort=abortar,          # propio de este trabajo: cancelar no afecta a los demás
+        event_run=handling.event_run,
+    )
+    try:
+        return cli._process_url(dl, SimpleNamespace(obj={CTX_TIDAL: tidal}), handling, url, 0, 0)
+    finally:
+        print("\n".join(registro.lineas))   # en este hilo, para que _capturar lo recoja
 
 
 def _descargar_qobuz(id_trabajo, url):
     _preparar_qobuz()
     from qobuz_cli.cli.app import app
+
+    # qobuz-cli no acepta rutas absolutas en -o: se usa una relativa a DescargasHiFi
     with _LOCK_CWD:
         if os.getcwd() != RUTA_MUSICA:
             os.chdir(RUTA_MUSICA)
     plantilla = f"pendientes/{id_trabajo}/{PLANTILLA_QOBUZ}"
+    # -q 4: hasta 24/192 (el 3 tope en 24/96). --no-archive: siempre descarga, aunque ya se haya bajado antes.
+    # --embed-art incrusta la portada; --og-cover la deja en su resolución original.
     args = ["download", "-q", "4", "--no-archive", "--embed-art", "--og-cover", "-o", plantilla, url]
     return app(args=args, prog_name="qobuz-cli", standalone_mode=False)
 
 
 def descargar(id_trabajo, url):
+    """Descarga url en pendientes/<id_trabajo> y valida la calidad contra el servicio.
+    Devuelve JSON con ok, mensaje, analizar, titulo, archivos, validacion, resumen."""
     url = normalizar_url(url)
     servicio = servicio_de(url)
     if not servicio:
@@ -1141,7 +856,7 @@ def descargar(id_trabajo, url):
     except OSError as e:
         return _json(ok=False, mensaje=f"No se puede escribir en {RUTA_MUSICA}: {e}. Revisa el permiso de acceso a archivos.")
     carpeta = _carpeta_trabajo(id_trabajo)
-    shutil.rmtree(carpeta, ignore_errors=True)
+    shutil.rmtree(carpeta, ignore_errors=True)   # "desde cero" de verdad
     os.makedirs(carpeta, exist_ok=True)
     abortar = threading.Event()
     _fase(id_trabajo, fase="Consultando el origen", total=0, cancelado=False, abortar=abortar)
@@ -1152,13 +867,14 @@ def descargar(id_trabajo, url):
             shutil.rmtree(carpeta, ignore_errors=True)
             return _json(ok=False, mensaje=motivo)
 
+    # Total de pistas para la barra (y, en Qobuz, la calidad de origen para validar después)
     origen = _origen(servicio, url, con_calidad=False)
     _fase(id_trabajo, fase="Descargando", total=(origen or {}).get("total", 0))
     if _cancelado(id_trabajo):
         return _json(ok=False, cancelado=True, mensaje="Cancelada.")
 
     if servicio == "tidal":
-        ok, texto = _capturar(lambda: _descargar_tidal(id_trabajo, url, carpeta, abortar, origen))
+        ok, texto = _capturar(lambda: _descargar_tidal(url, carpeta, abortar))
     else:
         ok, texto = _capturar(lambda: _descargar_qobuz(id_trabajo, url))
     texto = _limpiar(texto)
@@ -1168,10 +884,10 @@ def descargar(id_trabajo, url):
         return _json(ok=False, cancelado=True, mensaje="Cancelada.")
     archivos = sorted(_archivos_audio(carpeta))
     if not archivos:
-        shutil.rmtree(carpeta, ignore_errors=True)
+        shutil.rmtree(carpeta, ignore_errors=True)  # nada que conservar: la carpeta queda limpia
         _fase(id_trabajo, fase="Error")
         mensaje = texto or "No se descargó ninguna canción."
-        if any(p.get("atmos") or p.get("tiene_atmos") for p in (origen or {}).get("pistas") or []):
+        if any(p.get("atmos") for p in (origen or {}).get("pistas") or []):
             mensaje = f"{AVISO_ATMOS}\n\n{mensaje}"
         return _json(ok=False, mensaje=mensaje)
 
@@ -1184,7 +900,7 @@ def descargar(id_trabajo, url):
         validacion["detalle"] = (validacion.get("detalle") or "") + f"\nPortada incrustada en {incrustadas} canción(es)."
     if sin_portada:
         validacion["resumen"] = (validacion.get("resumen") or "") + f" · {sin_portada} canción(es) sin portada"
-    if _cancelado(id_trabajo):
+    if _cancelado(id_trabajo):      # se canceló mientras validaba: no dejar una ficha sin su descarga
         descartar(id_trabajo)
         return _json(ok=False, cancelado=True, mensaje="Cancelada.")
     analizar = _carpeta_album(archivos, carpeta)
@@ -1199,6 +915,7 @@ def descargar(id_trabajo, url):
 
 
 def validar(id_trabajo):
+    """Vuelve a comparar una descarga pendiente con la calidad del servicio."""
     try:
         with open(_ficha(id_trabajo), encoding="utf-8") as f:
             ficha = json.load(f)
@@ -1212,6 +929,8 @@ def validar(id_trabajo):
 
 
 def listar_pendientes(activos=""):
+    """Descargas que esperan importarse (para recuperar la cola al abrir la app).
+    `activos`: ids separados por coma que están descargándose y no se deben tocar."""
     if not os.path.isdir(RUTA_PENDIENTES):
         return "[]"
     no_tocar = set(filter(None, (activos or "").split(",")))
@@ -1222,7 +941,7 @@ def listar_pendientes(activos=""):
             continue
         archivos = list(_archivos_audio(ruta))
         if not archivos or not os.path.exists(_ficha(nombre)):
-            descartar(nombre)
+            descartar(nombre)   # vacía o interrumpida antes de terminar: no sirve, se limpia
             continue
         try:
             with open(_ficha(nombre), encoding="utf-8") as f:
@@ -1233,6 +952,7 @@ def listar_pendientes(activos=""):
 
 
 def descartar(id_trabajo):
+    """Borra la descarga sin importarla."""
     shutil.rmtree(_carpeta_trabajo(id_trabajo), ignore_errors=True)
     if os.path.exists(_ficha(id_trabajo)):
         os.remove(_ficha(id_trabajo))
@@ -1240,6 +960,7 @@ def descartar(id_trabajo):
 
 
 def vaciar(activos=""):
+    """Borra todo lo pendiente de DescargasHiFi (no toca la Biblioteca). Devuelve cuántas descargas borró."""
     for i in filter(None, (activos or "").split(",")):
         cancelar(i)
     n = 0
@@ -1254,30 +975,45 @@ def vaciar(activos=""):
     return str(n)
 
 
-# ---------------------------------------------------------------- Portadas / Importar
+# ---------------------------------------------------------------- Importar a la Biblioteca
+# Mismas reglas que "Ordenar en Artista / Año – Álbum" del Separador de Pistas:
+# carpeta del artista (se reutiliza aunque esté escrita distinto), "Año - Álbum"
+# con el año de la primera edición, los CD1/Disc 1 se conservan, solo se mueven
+# la música y sus letras .lrc (nunca el CUE). Las etiquetas no se tocan.
 
 _ES_VARIOS = re.compile(r"^(?:various(?: artists)?|varios(?: artistas)?|va)$", re.I)
+
+
+# ---------------------------------------------------------------- Portadas
+# 1.1 (pedido del 30 nov): las descargas de Qobuz llegaban sin portada. qobuz-cli solo incrusta la imagen si
+# alcanzó a bajar cover.jpg (y si falla, lo anota a nivel de depuración y sigue); además, al importar se movía
+# solo el audio y el cover.jpg se borraba con la carpeta pendiente. Ahora: después de descargar se revisa cada
+# canción, se incrusta la portada que falte (de la carpeta o bajándola del servicio) y al importar se lleva también
+# la imagen del álbum.
+
 NOMBRES_PORTADA = ("cover.jpg", "folder.jpg", "front.jpg", "cover.jpeg", "cover.png", "folder.png", "front.png")
-MAX_PORTADA = 16_000_000
+MAX_PORTADA = 16_000_000        # un bloque FLAC no puede pasar de 16 MB
 
 
 def _tiene_portada(ruta):
+    """True si el archivo ya trae una imagen incrustada (o si no se puede saber: entonces no se toca)."""
     try:
         from mutagen import File as MFile
         f = MFile(ruta)
         if f is None:
             return True
-        if hasattr(f, "pictures"):
+        if hasattr(f, "pictures"):                       # FLAC
             return bool(f.pictures)
         tags = f.tags or {}
-        if "covr" in tags:
+        if "covr" in tags:                                # MP4 / M4A
             return True
-        return any(str(k).startswith("APIC") for k in tags.keys())
+        return any(str(k).startswith("APIC") for k in tags.keys())   # MP3
     except Exception:
         return True
 
 
 def _imagen_de_carpeta(carpeta):
+    """La imagen del álbum en la carpeta de la canción o en la del álbum (si la canción está en «Disc N»)."""
     for base in (carpeta, os.path.dirname(carpeta)):
         if not os.path.isdir(base):
             continue
@@ -1307,6 +1043,7 @@ def _mime(datos):
 
 
 def _incrustar(ruta, datos):
+    """Incrusta la portada (tipo «portada delantera»). Devuelve True si el formato lo permite."""
     ext = os.path.splitext(ruta)[1].lower()
     mime = _mime(datos)
     if ext == ".flac":
@@ -1337,6 +1074,9 @@ def _incrustar(ruta, datos):
 
 
 def _asegurar_portadas(carpeta, url_portada=""):
+    """Revisa cada canción descargada y le incrusta la portada si no la trae. Si en la carpeta no hay imagen y
+    se conoce la del servicio, la baja (primero en resolución original; si pesa demasiado, la de 600 px) y la deja
+    como cover.jpg. Devuelve (incrustadas, sin_portada)."""
     por_carpeta = collections.OrderedDict()
     for a in sorted(_archivos_audio(carpeta)):
         por_carpeta.setdefault(os.path.dirname(a), []).append(a)
@@ -1435,7 +1175,7 @@ def _quitar_disco(album):
 
 
 class _MejorQueBiblioteca(Exception):
-    pass
+    """La descarga supera a lo que ya está en la Biblioteca: decide Den, no se pisa ni se borra nada."""
 
 
 def _importar(carpeta, anio_original):
@@ -1445,7 +1185,7 @@ def _importar(carpeta, anio_original):
         t = _etiquetas(a)
         d = os.path.dirname(a)
         album_dir = os.path.dirname(d) if _DISCO.match(os.path.basename(d)) else d
-        grupos.setdefault((album_dir, _quitar_disco(t.get("album", "")).lower()), []).append((a, t))
+        grupos.setdefault((album_dir, _quitar_disco(t.get("album", "")).lower()), []).append((a, t))  # CD1/CD2 = un álbum
 
     os.makedirs(RUTA_BIBLIOTECA, exist_ok=True)
     movidos, informe, carpetas = [], [], []
@@ -1494,18 +1234,13 @@ def _importar(carpeta, anio_original):
         for a, _ in g:
             actual = os.path.join(_destino(a), os.path.basename(a))
             if os.path.exists(actual):
-                if _es_atmos(a) != _es_atmos(actual):
-                    peores.append("la Biblioteca tiene estéreo y esta es Dolby Atmos" if _es_atmos(a)
-                                  else "la Biblioteca ya tiene Dolby Atmos y esta es estéreo")
-                    continue
-                if not _es_atmos(a):
-                    (b0, h0), (b1, h1) = _medir(actual), _medir(a)
-                    if b0 and b1 and b1 >= b0 and h1 >= h0 and (b1, h1) != (b0, h0):
-                        peores.append(f"{_formato(b0, h0)} y esta es {_formato(b1, h1)}")
+                (b0, h0), (b1, h1) = _medir(actual), _medir(a)
+                if b0 and b1 and b1 >= b0 and h1 >= h0 and (b1, h1) != (b0, h0):
+                    peores.append(f"{_formato(b0, h0)} y esta es {_formato(b1, h1)}")
         if peores:
-            raise _MejorQueBiblioteca(f"No se importó: en la Biblioteca ya hay {len(peores)} canción(es) de este álbum con calidad "
-                                      f"distinta o inferior ({peores[0]}). Para reemplazarlas, borra las antiguas de "
-                                      f"«{os.path.relpath(ruta_album, RUTA_BIBLIOTECA)}» y pulsa Importar.")
+            raise _MejorQueBiblioteca(f"No se importó: en la Biblioteca ya hay {len(peores)} canción(es) de este álbum con menos calidad "
+                                      f"({peores[0]}). Para reemplazarlas, borra las antiguas de «{os.path.relpath(ruta_album, RUTA_BIBLIOTECA)}» "
+                                      "y pulsa Importar.")
 
         n = existian = 0
         for a, _ in g:
@@ -1514,13 +1249,14 @@ def _importar(carpeta, anio_original):
             lrc = os.path.splitext(a)[0] + ".lrc"
             for origen in [a] + ([lrc] if os.path.exists(lrc) else []):
                 destino = os.path.join(destino_dir, os.path.basename(origen))
-                if os.path.exists(destino):
+                if os.path.exists(destino):  # nunca se pisa lo que ya está en la Biblioteca
                     existian += origen == a
                     continue
                 shutil.move(origen, destino)
                 if origen == a:
                     movidos.append(destino)
                     n += 1
+        # 1.1: la imagen del álbum va con el audio (antes se borraba con la carpeta pendiente)
         img = _imagen_de_carpeta(os.path.dirname(g[0][0]))
         if img is not None and n:
             destino = os.path.join(ruta_album, os.path.basename(img).lower())
@@ -1536,6 +1272,8 @@ def _importar(carpeta, anio_original):
 
 
 def importar(id_trabajo, anio_original=True):
+    """Mueve la descarga a la Biblioteca y borra su carpeta en pendientes.
+    Devuelve JSON con ok, informe y movidos (rutas, para que Android las indexe)."""
     carpeta = _carpeta_trabajo(id_trabajo)
     if not os.path.isdir(carpeta):
         return _json(ok=False, informe="La descarga ya no está en DescargasHiFi.", movidos=[], carpetas=[])
@@ -1544,6 +1282,7 @@ def importar(id_trabajo, anio_original=True):
     except _MejorQueBiblioteca as e:
         return _json(ok=False, informe=str(e), movidos=[], carpetas=[])
     except Exception as e:
+        # no se borra nada: lo que falta sigue en pendientes y se puede reintentar
         return _json(ok=False, informe=f"No se pudo terminar de importar: {e}", movidos=[], carpetas=[])
-    descartar(id_trabajo)
+    descartar(id_trabajo)  # todo quedó en la Biblioteca: se borra la carpeta raíz de la descarga
     return _json(ok=True, informe="\n".join(informe), movidos=movidos, carpetas=carpetas)

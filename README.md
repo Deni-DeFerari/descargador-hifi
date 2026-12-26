@@ -20,6 +20,8 @@ App Android propia (Kotlin + [Chaquopy](https://chaquo.com/chaquopy/), con Pytho
 
 Lo que llega con menos calidad que el origen, incompleto o sin poder compararse (por ejemplo, si falla la consulta al servicio), no se importa solo: queda en «Para revisar». Tampoco se importa si la Biblioteca ya tiene el mismo álbum en menor calidad: la app avisa y no borra ninguno de los dos.
 
+**No descarga Dolby Atmos.** Si el enlace es de una edición solo Atmos de TIDAL, llega en estéreo y queda en «Para revisar», para que decidas si importarla o buscar la edición estéreo.
+
 ## Primer uso
 1. Instala la APK y acepta el permiso de acceso a todos los archivos.
 2. En **Ajustes › Cuentas**, inicia sesión:
